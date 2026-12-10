@@ -2,4 +2,5 @@ node_modules/
 .DS_Store
 *.log
 data/daily_reports/
+data/sessions.json
 .env

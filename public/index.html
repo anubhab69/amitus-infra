@@ -51,7 +51,7 @@
             <span class="badge badge-success" id="header-user-role-label" style="font-size:0.75rem;padding:0.35rem 0.65rem;font-weight:700;display:inline-flex;align-items:center;gap:0.3rem;" title="Logged In">
               👤 Director
             </span>
-            <button class="btn btn-xs btn-outline" id="header-change-cred-btn" onclick="openModal('modal-change-credentials')" title="Customize Credentials, PINs & Google Login">
+            <button class="btn btn-xs btn-outline" id="header-change-cred-btn" onclick="openChangeCredentialsModal()" title="Customize Credentials, PINs & Google Login">
               🔑 Change PIN / Pass
             </button>
             <button class="btn btn-xs btn-outline" onclick="directorLogout()" title="Lock Management Portal">
@@ -86,54 +86,22 @@
       </div>
     </div>
 
-    <!-- Minimalist Navigation Tabs Bar with Dedicated Project Tab (Visible only after Director Login) -->
-    <nav class="nav-tabs-bar" id="main-nav-tabs" style="display:none;">
-      <button class="nav-tab-btn active" data-tab="home">
-        🏠 Home Showcase
-      </button>
-      <button class="nav-tab-btn" data-tab="dashboard">
-        📊 Inventory & Workforce
-      </button>
-      <button class="nav-tab-btn" data-tab="projects">
-        🏢 Sites & Staffing <span class="tab-counter" id="counter-projects">0</span>
-      </button>
-
-      <!-- Dedicated Dynamic Project Tab (Opens when any specific project is clicked) -->
-      <button class="nav-tab-btn" data-tab="site-detail" id="nav-tab-site-detail" style="display:none;">
-        📍 <span id="nav-tab-site-name">Site Command Center</span>
-      </button>
-
-      <button class="nav-tab-btn" data-tab="inventory">
-        📦 Inventory Master <span class="tab-counter" id="counter-inventory">0</span>
-      </button>
-      <button class="nav-tab-btn" data-tab="shortcuts">
-        ⚡ Operations & Multi-Pad
-      </button>
-      <button class="nav-tab-btn" data-tab="transactions">
-        📋 Delivery Log
-      </button>
-      <button class="nav-tab-btn" data-tab="boq">
-        📑 BOQ Statement
-      </button>
-      <button class="nav-tab-btn" data-tab="workforce-payroll">
-        👥 Workers & Payroll <span class="tab-counter" id="counter-employees">0</span>
-      </button>
-      <button class="nav-tab-btn" data-tab="civil-estimator">
-        📐 Civil Estimator
-      </button>
-      <button class="nav-tab-btn" data-tab="daily-hazira">
-        📋 Daily Hazira <span class="tab-counter" id="counter-attendance">0</span>
-      </button>
-      <button class="nav-tab-btn" data-tab="flat-booking">
-        🏢 Flat Booking & Sales <span class="tab-counter" id="counter-flats">0</span>
-      </button>
-      <button class="nav-tab-btn" data-tab="supplier-khata">
-        🚚 Supplier Khata <span class="tab-counter" id="counter-suppliers">0</span>
-      </button>
-      <button class="nav-tab-btn" data-tab="site-photos">
-        📸 Site Progress
-      </button>
-    </nav>
+    <!-- Dynamic Role-Aware Navigation Bar (Visible only after Login) -->
+    <div class="nav-tabs-wrapper" id="main-nav-wrapper" style="display:none;">
+      <button class="nav-scroll-btn" id="nav-scroll-left" type="button" onclick="scrollNavTabs(-240)" title="Scroll tabs left">‹</button>
+      <nav class="nav-tabs-bar" id="main-nav-tabs" aria-label="Operations Navigation">
+        <!-- Populated dynamically via JS based on role, site filter, live alerts, and language -->
+      </nav>
+      <button class="nav-scroll-btn" id="nav-scroll-right" type="button" onclick="scrollNavTabs(240)" title="Scroll tabs right">›</button>
+      <div class="nav-quick-menu-wrap" id="nav-quick-menu-wrap">
+        <button class="btn btn-xs btn-outline" id="nav-quick-menu-btn" type="button" onclick="toggleQuickNavMenu(event)" title="Quick Jump to Any Section">
+          ☰ All Tabs
+        </button>
+        <div class="nav-quick-dropdown" id="nav-quick-dropdown">
+          <!-- Populated dynamically via JS -->
+        </div>
+      </div>
+    </div>
   </header>
 
   <!-- Main View Container -->
@@ -163,7 +131,7 @@
       </div>
       <div class="modal-body">
         <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:0.85rem;">
-          Add standard construction materials (cement, TMT rebars, bricks, sand, paints, electrical, plumbing) into any site project with pre-configured subsidized rates.
+          Add standard construction materials (cement, TMT rebars, bricks, sand, paints, electrical, plumbing) into any site project with current Agartala market rates.
         </p>
 
         <!-- Destination Site Selector -->
@@ -478,59 +446,31 @@
             </div>
           </div>
 
-          <!-- Financials: Standard vs Subsidized Rate -->
+          <!-- Material Cost & Valuation -->
           <div style="background:var(--bg-subtle);padding:0.75rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin:0.5rem 0;">
             <div style="font-weight:700;font-size:0.785rem;margin-bottom:0.45rem;color:var(--text-main);">
-              💰 Financial Rates & Subsidy Details
+              💰 Material Cost & Valuation
             </div>
-            <div class="form-grid-3">
+            <div class="form-grid">
               <div class="form-group">
-                <label class="form-label">Standard Market Rate (₹) <span class="req">*</span></label>
-                <input type="number" id="item-std-price" class="form-control" min="0" step="any" required placeholder="e.g. 390">
-              </div>
-              <div class="form-group">
-                <label class="form-label">Subsidized / Net Rate (₹) <span class="req">*</span></label>
-                <input type="number" id="item-sub-price" class="form-control" min="0" step="any" required placeholder="e.g. 340">
+                <label class="form-label">Unit Purchase Rate (₹) <span class="req">*</span></label>
+                <input type="number" id="item-unit-rate" class="form-control" min="0" step="any" required placeholder="e.g. 340">
               </div>
               <div class="form-group">
-                <label class="form-label">Subsidy Scheme Name</label>
-                <input type="text" id="item-subsidy-scheme" class="form-control" placeholder="e.g. Bulk Builder Tier-1 / PMAY">
-              </div>
-            </div>
-
-            <!-- Auto-calculating valuation summary box -->
-            <div class="calc-summary-box">
-              <div>
-                <div style="font-size:0.675rem;color:var(--text-muted);font-weight:600;">Standard Valuation</div>
-                <div id="calc-preview-std" style="font-weight:800;font-size:0.9rem;">₹ 0</div>
-              </div>
-              <div>
-                <div style="font-size:0.675rem;color:var(--text-main);font-weight:600;">Subsidized Net Cost</div>
-                <div id="calc-preview-sub" style="font-weight:800;font-size:0.9rem;">₹ 0</div>
-              </div>
-              <div>
-                <div style="font-size:0.675rem;color:var(--success);font-weight:600;">Net Subsidy Savings</div>
-                <div id="calc-preview-sav" style="font-weight:800;font-size:0.9rem;color:var(--success);">₹ 0 (0%)</div>
+                <label class="form-label">Estimated Stock Value</label>
+                <div id="calc-preview-total" style="font-weight:800;font-size:1.05rem;color:var(--primary);padding:0.45rem 0.65rem;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--radius-sm);">₹ 0</div>
               </div>
             </div>
           </div>
 
-          <div class="form-grid-3">
-            <div class="form-group">
-              <label class="form-label">Subsidy Claim Status</label>
-              <select id="item-subsidy-status" class="form-control">
-                <option value="Approved">Approved</option>
-                <option value="Pending Claim">Pending Claim</option>
-                <option value="Settled">Settled</option>
-              </select>
-            </div>
+          <div class="form-grid">
             <div class="form-group">
               <label class="form-label">Delivery Status / ETA</label>
               <input type="text" id="item-delivery-eta" class="form-control" placeholder="e.g. In Stock / Expected Tomorrow">
             </div>
             <div class="form-group">
               <label class="form-label">Vendor Name</label>
-              <input type="text" id="item-supplier" class="form-control" placeholder="e.g. UltraTech Direct Hub">
+              <input type="text" id="item-supplier" class="form-control" placeholder="e.g. Surya Cement / Agartala Hub">
             </div>
           </div>
 
@@ -1497,13 +1437,13 @@
             Founder & Director Santanu Bhaumik • Site Management
           </p>
 
-          <!-- 1-Tap Role Selector / Auto-fill Pills -->
+          <!-- Role Selector Pills (Sets username only, never exposes PIN) -->
           <div style="display:flex;gap:0.4rem;margin-bottom:1rem;">
-            <button type="button" class="btn btn-xs btn-outline" onclick="selectLoginRole('director')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
-              👑 Director PIN (77877)
+            <button type="button" class="btn btn-xs btn-outline" id="role-pill-director" onclick="selectLoginRole('director')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
+              👑 Managing Director
             </button>
-            <button type="button" class="btn btn-xs btn-outline" onclick="selectLoginRole('supervisor')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
-              👷 Supervisor PIN (1234)
+            <button type="button" class="btn btn-xs btn-outline" id="role-pill-supervisor" onclick="selectLoginRole('supervisor')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
+              👷 Site Supervisor
             </button>
           </div>
 
@@ -1518,7 +1458,7 @@
                 <label class="form-label" style="margin-bottom:0;">PIN or Password <span class="req">*</span></label>
                 <span style="font-size:0.7rem;color:var(--primary);cursor:pointer;" onclick="toggleLoginPasswordVisibility()">👁️ Show</span>
               </div>
-              <input type="password" id="login-password" class="form-control" required placeholder="Director: 77877 | Supervisor: 1234" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
+              <input type="password" id="login-password" class="form-control" required placeholder="Enter your private PIN or password" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
             </div>
 
             <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:1rem;">
@@ -1533,26 +1473,21 @@
             🔓 Unlock Portal
           </button>
 
-          <!-- Google Sign-In Option -->
-          <div style="margin:1rem 0 0.75rem 0;text-align:center;position:relative;">
-            <div style="border-top:1px solid var(--border);position:absolute;top:50%;left:0;right:0;"></div>
-            <span style="background:var(--bg-card);padding:0 10px;position:relative;font-size:0.7rem;color:var(--text-muted);font-weight:700;letter-spacing:0.04em;">OR SIGN IN WITH GOOGLE</span>
+          <!-- Google Sign-In Option (Rendered dynamically via Google Identity Services when configured) -->
+          <div id="google-signin-wrapper" style="margin-top:1rem;">
+            <div style="margin:0.75rem 0;text-align:center;position:relative;">
+              <div style="border-top:1px solid var(--border);position:absolute;top:50%;left:0;right:0;"></div>
+              <span style="background:var(--bg-card);padding:0 10px;position:relative;font-size:0.7rem;color:var(--text-muted);font-weight:700;letter-spacing:0.04em;">OR SIGN IN WITH GOOGLE</span>
+            </div>
+            <div id="google-gsi-btn-container" style="display:flex;justify-content:center;"></div>
+            <button type="button" id="google-fallback-btn" class="btn btn-sm btn-outline" onclick="triggerGoogleSignInPrompt()" style="width:100%;padding:0.6rem;display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;font-weight:700;">
+              <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"/><path fill="#FBBC05" d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15.2s.7 5.5 1.9 7.9l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z"/><path fill="#34A853" d="M12 23.5c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.4-6.4-5.2L1.9 16.5C3.7 20.2 7.5 23.5 12 23.5z"/></svg>
+              <span>Sign in with Google</span>
+            </button>
           </div>
 
-          <button type="button" class="btn btn-sm btn-outline" onclick="triggerGoogleSignInPrompt()" style="width:100%;padding:0.6rem;display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;font-weight:700;">
-            <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.8 14.8 1 12 1 7.5 1 3.7 3.6 1.9 7.3l3.7 2.9C6.5 7.4 9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.7l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"/><path fill="#FBBC05" d="M5.6 14.8c-.2-.7-.4-1.5-.4-2.3s.2-1.6.4-2.3L1.9 7.3C.7 9.7 0 12.3 0 15.2s.7 5.5 1.9 7.9l3.7-2.9c-.2-.7-.4-1.5-.4-2.3z"/><path fill="#34A853" d="M12 23.5c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3 0-5.5-2.4-6.4-5.2L1.9 16.5C3.7 20.2 7.5 23.5 12 23.5z"/></svg>
-            <span>Sign in with Google</span>
-          </button>
-
-          <div style="background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.6rem 0.75rem;margin-top:1rem;font-size:0.725rem;color:var(--text-muted);text-align:left;">
-            <div style="display:flex;justify-content:space-between;margin-bottom:0.25rem;">
-              <span>👑 <strong>Director PIN:</strong> <code style="color:var(--text-main);">77877</code></span>
-              <span style="color:var(--text-muted);">Full Enterprise Access</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;">
-              <span>👷 <strong>Supervisor PIN:</strong> <code style="color:var(--text-main);">1234</code></span>
-              <span style="color:var(--text-muted);">Field Hazira & Stock</span>
-            </div>
+          <div style="font-size:0.7rem;color:var(--text-muted);margin-top:0.85rem;">
+            🔒 Protected by Rate Limiting & Scrypt Credential Hashing
           </div>
         </div>
       </form>
@@ -1591,12 +1526,12 @@
 
           <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">Director Password</label>
-              <input type="text" id="cred-password" class="form-control" placeholder="e.g. amitus2001" value="amitus2001" required>
+              <label class="form-label">New Director Password</label>
+              <input type="password" id="cred-password" class="form-control" placeholder="Leave blank to keep current">
             </div>
             <div class="form-group">
-              <label class="form-label">Director Quick PIN</label>
-              <input type="text" id="cred-pin" class="form-control" placeholder="e.g. 77877" value="77877" required>
+              <label class="form-label">New Director Quick PIN</label>
+              <input type="password" id="cred-pin" class="form-control" placeholder="Leave blank to keep current">
             </div>
           </div>
 
@@ -1605,8 +1540,8 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label">Supervisor Quick PIN</label>
-            <input type="text" id="cred-supervisor-pin" class="form-control" placeholder="e.g. 1234" value="1234" required>
+            <label class="form-label">New Supervisor Quick PIN</label>
+            <input type="password" id="cred-supervisor-pin" class="form-control" placeholder="Leave blank to keep current">
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
               Give this PIN to site mistris/engineers. They can mark attendance and record materials. Flat sales and supplier debt ledgers stay hidden from them.
             </div>

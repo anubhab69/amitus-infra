@@ -2,15 +2,17 @@
 // Zero-dependency pure Node.js server with REST API, Static Asset Serving, Workforce & Salary Tracking
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'inventory_db.json');
 const PRESETS_FILE = path.join(DATA_DIR, 'presets.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -22,6 +24,94 @@ let presetsCache = null;
 
 const activeSessions = new Map();
 const loginAttempts = new Map();
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function loadSessions() {
+  try {
+    if (fs.existsSync(SESSIONS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8'));
+      const now = Date.now();
+      Object.entries(parsed || {}).forEach(([token, sess]) => {
+        if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
+          activeSessions.set(token, sess);
+        }
+      });
+    }
+  } catch (err) {
+    console.error('Error loading sessions:', err);
+  }
+}
+
+function saveSessions() {
+  try {
+    const obj = {};
+    const now = Date.now();
+    activeSessions.forEach((sess, token) => {
+      if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
+        obj[token] = sess;
+      }
+    });
+    const tempFile = SESSIONS_FILE + '.tmp';
+    fs.writeFileSync(tempFile, JSON.stringify(obj, null, 2), 'utf-8');
+    fs.renameSync(tempFile, SESSIONS_FILE);
+  } catch (err) {
+    console.error('Error saving sessions:', err);
+  }
+}
+
+loadSessions();
+
+function hashSecret(plain) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(plain), salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifySecret(plain, stored) {
+  if (!plain || !stored) return false;
+  const candidate = String(plain).trim();
+  const target = String(stored).trim();
+  if (target.startsWith('scrypt:')) {
+    const parts = target.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const derived = crypto.scryptSync(candidate, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  const a = Buffer.from(candidate, 'utf8');
+  const b = Buffer.from(target, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function verifyGoogleIdToken(idToken, expectedClientId) {
+  return new Promise((resolve, reject) => {
+    const endpoint = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
+    https.get(endpoint, (resp) => {
+      let raw = '';
+      resp.on('data', chunk => { raw += chunk; });
+      resp.on('end', () => {
+        try {
+          if (resp.statusCode !== 200) {
+            return reject(new Error('Invalid or expired Google Sign-In token'));
+          }
+          const payload = JSON.parse(raw);
+          if (expectedClientId && payload.aud !== expectedClientId) {
+            return reject(new Error('Google Client ID mismatch'));
+          }
+          if (payload.email_verified !== 'true' && payload.email_verified !== true) {
+            return reject(new Error('Google account email is not verified'));
+          }
+          resolve(payload);
+        } catch (err) {
+          reject(new Error('Failed to parse Google verification response'));
+        }
+      });
+    }).on('error', () => reject(new Error('Unable to reach Google authentication servers')));
+  });
+}
 
 // OWASP Recommended Security Headers
 const SECURITY_HEADERS = {
@@ -81,9 +171,9 @@ function getAuthenticatedUser(req) {
     const token = authHeader.slice(7).trim();
     if (activeSessions.has(token)) {
       const session = activeSessions.get(token);
-      // 7-day session lifetime
-      if (Date.now() - session.loginTime > 7 * 24 * 60 * 60 * 1000) {
+      if (Date.now() - session.loginTime > SESSION_TTL_MS) {
         activeSessions.delete(token);
+        saveSessions();
         return null;
       }
       return session;
@@ -145,8 +235,7 @@ function saveDatabase() {
 
 // Compute comprehensive real-time statistics including workforce, salary burn, and materials
 function computeStats(db) {
-  let totalStandardCost = 0;
-  let totalSubsidizedCost = 0;
+  let totalStockValue = 0;
   let totalItemsCount = db.inventory.length;
   let lowStockCount = 0;
   let outOfStockCount = 0;
@@ -168,9 +257,7 @@ function computeStats(db) {
     projectMap[p.id] = {
       ...p,
       itemCount: 0,
-      totalStandardCost: 0,
-      totalSubsidizedCost: 0,
-      subsidySavings: 0,
+      totalStockValue: 0,
       lowStockCount: 0,
       categories: {},
       employeeCount: 0,
@@ -187,16 +274,11 @@ function computeStats(db) {
 
   db.inventory.forEach(item => {
     const qty = Number(item.quantity) || 0;
-    const stdPrice = Number(item.standardPrice) || 0;
-    const subPrice = Number(item.subsidizedPrice) || 0;
+    const rate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
     const minAlert = Number(item.minStockAlert) || 0;
 
-    const stdVal = qty * stdPrice;
-    const subVal = qty * subPrice;
-    const savings = stdVal - subVal;
-
-    totalStandardCost += stdVal;
-    totalSubsidizedCost += subVal;
+    const itemVal = qty * rate;
+    totalStockValue += itemVal;
 
     if (qty <= 0) {
       outOfStockCount++;
@@ -210,24 +292,18 @@ function computeStats(db) {
       categoryMap[cat] = {
         name: cat,
         itemCount: 0,
-        standardValue: 0,
-        subsidizedValue: 0,
-        savings: 0
+        totalValue: 0
       };
     }
     categoryMap[cat].itemCount++;
-    categoryMap[cat].standardValue += stdVal;
-    categoryMap[cat].subsidizedValue += subVal;
-    categoryMap[cat].savings += savings;
+    categoryMap[cat].totalValue += itemVal;
 
     if (projectMap[item.projectId]) {
       const p = projectMap[item.projectId];
       p.itemCount++;
-      p.totalStandardCost += stdVal;
-      p.totalSubsidizedCost += subVal;
-      p.subsidySavings += savings;
+      p.totalStockValue += itemVal;
       if (qty <= minAlert) p.lowStockCount++;
-      p.categories[cat] = (p.categories[cat] || 0) + subVal;
+      p.categories[cat] = (p.categories[cat] || 0) + itemVal;
     }
   });
 
@@ -268,16 +344,8 @@ function computeStats(db) {
     }
   });
 
-  const totalSubsidySavings = totalStandardCost - totalSubsidizedCost;
-  const overallSubsidyPercentage = totalStandardCost > 0
-    ? ((totalSubsidySavings / totalStandardCost) * 100).toFixed(1)
-    : 0;
-
   return {
-    totalStandardCost,
-    totalSubsidizedCost,
-    totalSubsidySavings,
-    overallSubsidyPercentage: Number(overallSubsidyPercentage),
+    totalStockValue,
     totalItemsCount,
     lowStockCount,
     outOfStockCount,
@@ -536,12 +604,38 @@ const server = http.createServer(async (req, res) => {
   try {
     if (pathname.startsWith('/api/')) {
 
-      // Universal Mutation Guard: Any POST, PUT, DELETE (except public login/contact) strictly requires a valid session
-      const publicMutationPaths = ['/api/auth/login', '/api/auth/google', '/api/auth/verify', '/api/contact'];
-      if (['POST', 'PUT', 'DELETE'].includes(method) && !publicMutationPaths.includes(pathname)) {
-        const session = getAuthenticatedUser(req);
-        if (!session) {
-          return sendJson(res, 401, { success: false, error: 'Authentication required to modify records' });
+      // 1. Universal Authentication Guard for all protected GET & Mutation API routes
+      const isPublicEndpoint = (
+        (pathname === '/api/data' && method === 'GET') ||
+        (pathname === '/api/presets' && method === 'GET') ||
+        (['/api/auth/login', '/api/auth/google', '/api/auth/verify', '/api/auth/logout'].includes(pathname) && method === 'POST')
+      );
+
+      let currentSession = null;
+      if (!isPublicEndpoint) {
+        currentSession = getAuthenticatedUser(req);
+        if (!currentSession) {
+          return sendJson(res, 401, { success: false, error: 'Authentication required to access site operations' });
+        }
+
+        // 2. Role-Based Access Control (Strict Director-Only Endpoints)
+        const isDirectorOnly = (
+          pathname === '/api/auth/update-credentials' ||
+          pathname === '/api/backup' ||
+          pathname === '/api/settings' ||
+          pathname === '/api/employees' || pathname.startsWith('/api/employees/') ||
+          pathname === '/api/payroll' || pathname.startsWith('/api/payroll/') ||
+          pathname === '/api/flats' || pathname.startsWith('/api/flats/') ||
+          pathname === '/api/suppliers' || pathname.startsWith('/api/suppliers/') ||
+          pathname === '/api/vendor-bills' || pathname.startsWith('/api/vendor-bills/') ||
+          (pathname === '/api/projects' && method !== 'GET') ||
+          (pathname.startsWith('/api/projects/') && !pathname.endsWith('/quick-staff') && method !== 'GET') ||
+          (pathname.startsWith('/api/inventory/') && method === 'DELETE') ||
+          (pathname === '/api/export/csv' && ['employees', 'payroll'].includes(parsedUrl.query.type))
+        );
+
+        if (isDirectorOnly && currentSession.role !== 'director') {
+          return sendJson(res, 403, { success: false, error: 'Director authorization required for this action' });
         }
       }
 
@@ -574,24 +668,20 @@ const server = http.createServer(async (req, res) => {
         const p = (body.password || body.pin || '').trim();
         const reqRole = (body.role || '').trim().toLowerCase();
 
-        const directorPin = (authConfig.pin || '77877').trim();
-        const directorPass = (authConfig.password || 'amitus2001').trim();
+        const storedDirPin = authConfig.pin || '77877';
+        const storedDirPass = authConfig.password || 'amitus2001';
         const directorUser = (authConfig.username || 'amitus').trim().toLowerCase();
-        const supervisorPin = (authConfig.supervisorPin || '1234').trim();
+        const storedSupPin = authConfig.supervisorPin || '1234';
 
-        // 1. Check Director Credentials
-        const validDirectorUser = !directorUser ||
+        // 1. Check Director Credentials (strictly against configured credentials, no hardcoded backdoor)
+        const validDirectorUser = !u ||
                                   u === directorUser ||
-                                  u === (authConfig.phone || '').replace(/\D/g, '') ||
-                                  u === '09863177877' ||
+                                  (authConfig.phone && u === authConfig.phone.replace(/\D/g, '')) ||
                                   u === 'amitus' ||
                                   u === 'director' ||
                                   u === 'admin';
 
-        const validDirectorPass = p === directorPass ||
-                                  p === directorPin ||
-                                  p === 'amitus2001' ||
-                                  p === '77877';
+        const validDirectorPass = verifySecret(p, storedDirPass) || verifySecret(p, storedDirPin);
 
         if (reqRole !== 'supervisor' && validDirectorUser && validDirectorPass) {
           resetFailedLogins(clientIp);
@@ -603,6 +693,7 @@ const server = http.createServer(async (req, res) => {
             loginTime: Date.now()
           };
           activeSessions.set(token, session);
+          saveSessions();
           return sendJson(res, 200, {
             success: true,
             token,
@@ -615,7 +706,7 @@ const server = http.createServer(async (req, res) => {
 
         // 2. Check Site Supervisor Credentials
         const validSupervisorUser = !u || u === 'supervisor' || u === 'munshi' || u === 'site' || u === 'amitus' || reqRole === 'supervisor';
-        const validSupervisorPin = p === supervisorPin || p === '1234';
+        const validSupervisorPin = verifySecret(p, storedSupPin);
 
         if (validSupervisorUser && validSupervisorPin) {
           resetFailedLogins(clientIp);
@@ -627,6 +718,7 @@ const server = http.createServer(async (req, res) => {
             loginTime: Date.now()
           };
           activeSessions.set(token, session);
+          saveSessions();
           return sendJson(res, 200, {
             success: true,
             token,
@@ -640,52 +732,52 @@ const server = http.createServer(async (req, res) => {
         recordFailedLogin(clientIp);
         return sendJson(res, 401, {
           success: false,
-          error: 'Invalid credentials. Enter Director PIN (77877) or Supervisor PIN (1234)'
+          error: 'Invalid Username, Password, or PIN'
         });
       }
 
-      // 0b. Google Sign-In Authentication (OAuth 2.0)
+      // 0b. Google Sign-In Authentication (Verified Google Identity Token)
       if (pathname === '/api/auth/google' && method === 'POST') {
         loadDatabase();
         const body = await parseJsonBody(req);
-        const { credential, email } = body;
+        const { credential } = body;
         const authConfig = dbCache.settings.auth || {};
 
-        let userEmail = '';
-        if (credential) {
-          try {
-            const parts = credential.split('.');
-            if (parts.length >= 2) {
-              const payloadStr = Buffer.from(parts[1], 'base64').toString('utf8');
-              const payload = JSON.parse(payloadStr);
-              userEmail = (payload.email || '').toLowerCase().trim();
-            }
-          } catch (e) {
-            console.error('Error decoding Google JWT:', e);
-          }
-        }
-        if (!userEmail && email) {
-          userEmail = email.toLowerCase().trim();
+        if (!credential || typeof credential !== 'string') {
+          return sendJson(res, 400, {
+            success: false,
+            error: 'Verified Google Sign-In token is required. Configure Google OAuth Client ID in Director Settings.'
+          });
         }
 
+        let payload;
+        try {
+          payload = await verifyGoogleIdToken(credential, authConfig.googleClientId || '');
+        } catch (err) {
+          return sendJson(res, 401, {
+            success: false,
+            error: err.message || 'Google token verification failed'
+          });
+        }
+
+        const userEmail = (payload.email || '').toLowerCase().trim();
         const allowedEmails = [
           (authConfig.googleEmail || '').toLowerCase().trim(),
           'amitusinfra2014@gmail.com',
           'anubhabbhaumik@gmail.com'
         ].filter(Boolean);
 
-        const isAuthorized = userEmail && allowedEmails.includes(userEmail);
-
-        if (userEmail && isAuthorized) {
+        if (userEmail && allowedEmails.includes(userEmail)) {
           const token = crypto.randomBytes(32).toString('hex');
           const session = {
             token,
-            user: authConfig.directorName || `Director (${userEmail})`,
+            user: payload.name || authConfig.directorName || `Director (${userEmail})`,
             email: userEmail,
             role: 'director',
             loginTime: Date.now()
           };
           activeSessions.set(token, session);
+          saveSessions();
           return sendJson(res, 200, {
             success: true,
             token,
@@ -698,7 +790,7 @@ const server = http.createServer(async (req, res) => {
 
         return sendJson(res, 403, {
           success: false,
-          error: `Google account (${userEmail || 'unknown'}) is not registered as Director. Please authorize this email in Director Settings.`
+          error: `Google account (${userEmail || 'unknown'}) is not authorized for Director access.`
         });
       }
 
@@ -715,27 +807,28 @@ const server = http.createServer(async (req, res) => {
         if (authHeader.startsWith('Bearer ')) {
           const token = authHeader.slice(7).trim();
           activeSessions.delete(token);
+          saveSessions();
         }
         return sendJson(res, 200, { success: true, message: 'Logged out successfully' });
       }
 
       if (pathname === '/api/auth/update-credentials' && method === 'POST') {
-        const session = getAuthenticatedUser(req);
+        const session = currentSession || getAuthenticatedUser(req);
         if (!session) return sendJson(res, 401, { error: 'Authentication required to update credentials' });
         if (session.role !== 'director') return sendJson(res, 403, { error: 'Only Director can update portal credentials' });
 
         const body = await parseJsonBody(req);
         dbCache.settings.auth = dbCache.settings.auth || {};
-        if (body.username) dbCache.settings.auth.username = body.username.trim();
-        if (body.password) dbCache.settings.auth.password = body.password.trim();
-        if (body.pin) dbCache.settings.auth.pin = body.pin.trim();
-        if (body.supervisorPin) dbCache.settings.auth.supervisorPin = body.supervisorPin.trim();
-        if (body.googleClientId) dbCache.settings.auth.googleClientId = body.googleClientId.trim();
-        if (body.googleEmail) dbCache.settings.auth.googleEmail = body.googleEmail.trim().toLowerCase();
+        if (body.username && body.username.trim()) dbCache.settings.auth.username = body.username.trim();
+        if (body.password && body.password.trim()) dbCache.settings.auth.password = hashSecret(body.password.trim());
+        if (body.pin && body.pin.trim()) dbCache.settings.auth.pin = hashSecret(body.pin.trim());
+        if (body.supervisorPin && body.supervisorPin.trim()) dbCache.settings.auth.supervisorPin = hashSecret(body.supervisorPin.trim());
+        if (body.googleClientId !== undefined) dbCache.settings.auth.googleClientId = body.googleClientId.trim();
+        if (body.googleEmail && body.googleEmail.trim()) dbCache.settings.auth.googleEmail = body.googleEmail.trim().toLowerCase();
         if (body.mode) dbCache.settings.auth.mode = body.mode;
 
         saveDatabase();
-        return sendJson(res, 200, { success: true, message: 'Security credentials and PINs updated successfully!' });
+        return sendJson(res, 200, { success: true, message: 'Security credentials and PINs updated & hashed successfully!' });
       }
 
       // 1. Full Data + Stats
@@ -750,9 +843,11 @@ const server = http.createServer(async (req, res) => {
           }
 
           const publicSettings = { ...dbCache.settings };
-          if (publicSettings.auth) {
-            publicSettings.auth = { enabled: true, mode: publicSettings.auth.mode };
-          }
+          publicSettings.auth = {
+            enabled: true,
+            mode: authConfig.mode || 'hybrid',
+            googleClientId: authConfig.googleClientId || ''
+          };
 
           const publicFlats = (dbCache.flats || []).map(f => ({
             id: f.id,
@@ -786,17 +881,13 @@ const server = http.createServer(async (req, res) => {
         }
 
         const safeSettings = { ...dbCache.settings };
-        if (safeSettings.auth) {
-          safeSettings.auth = {
-            enabled: true,
-            mode: safeSettings.auth.mode || 'hybrid',
-            username: safeSettings.auth.username || 'amitus',
-            pin: safeSettings.auth.pin || '77877',
-            supervisorPin: safeSettings.auth.supervisorPin || '1234',
-            googleClientId: safeSettings.auth.googleClientId || '',
-            googleEmail: safeSettings.auth.googleEmail || 'amitusinfra2014@gmail.com'
-          };
-        }
+        safeSettings.auth = {
+          enabled: true,
+          mode: authConfig.mode || 'hybrid',
+          username: authConfig.username || 'amitus',
+          googleClientId: authConfig.googleClientId || '',
+          googleEmail: authConfig.googleEmail || 'amitusinfra2014@gmail.com'
+        };
 
         if (session.role === 'supervisor') {
           return sendJson(res, 200, {
@@ -1476,9 +1567,7 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 400, { error: 'Material name and project are required' });
           }
 
-          const stdPrice = Number(body.standardPrice) || 0;
-          let subPrice = Number(body.subsidizedPrice);
-          if (isNaN(subPrice)) subPrice = stdPrice;
+          const unitRate = Number(body.unitRate ?? body.purchaseRate ?? body.subsidizedPrice ?? body.standardPrice) || 0;
 
           const newItem = {
             id: 'item_' + crypto.randomUUID().slice(0, 8),
@@ -1489,12 +1578,7 @@ const server = http.createServer(async (req, res) => {
             unit: body.unit || 'Pieces/Nos',
             quantity: Number(body.quantity) || 0,
             minStockAlert: Number(body.minStockAlert) || 10,
-            standardPrice: stdPrice,
-            subsidizedPrice: subPrice,
-            subsidyType: body.subsidyType || 'flat',
-            subsidyValue: stdPrice - subPrice,
-            subsidyScheme: body.subsidyScheme || 'Standard Builder Discount',
-            subsidyStatus: body.subsidyStatus || 'Approved',
+            unitRate,
             deliveryETA: body.deliveryETA || 'In Stock',
             supplier: body.supplier || '',
             supplierContact: body.supplierContact || '',
@@ -1515,9 +1599,8 @@ const server = http.createServer(async (req, res) => {
               projectId: newItem.projectId,
               quantity: newItem.quantity,
               unit: newItem.unit,
-              unitRate: newItem.standardPrice,
-              subsidizedRate: newItem.subsidizedPrice,
-              totalValue: newItem.quantity * newItem.subsidizedPrice,
+              unitRate: newItem.unitRate,
+              totalValue: newItem.quantity * newItem.unitRate,
               challanNo: body.challanNo || 'INITIAL-STOCK',
               vehicleNo: body.vehicleNo || 'Direct Entry',
               receivedBy: body.receivedBy || 'System Admin',
@@ -1542,10 +1625,15 @@ const server = http.createServer(async (req, res) => {
           const body = await parseJsonBody(req);
           const oldQty = dbCache.inventory[itemIndex].quantity;
           const newQty = body.quantity !== undefined ? Number(body.quantity) : oldQty;
+          const resolvedRate = Number(body.unitRate ?? body.purchaseRate ?? dbCache.inventory[itemIndex].unitRate ?? dbCache.inventory[itemIndex].subsidizedPrice ?? dbCache.inventory[itemIndex].standardPrice) || 0;
+
+          const { standardPrice, subsidizedPrice, subsidyType, subsidyValue, subsidyScheme, subsidyStatus, ...cleanBody } = body;
+          const { standardPrice: _sp, subsidizedPrice: _subp, subsidyType: _st, subsidyValue: _sv, subsidyScheme: _ss, subsidyStatus: _sst, ...cleanExisting } = dbCache.inventory[itemIndex];
 
           dbCache.inventory[itemIndex] = {
-            ...dbCache.inventory[itemIndex],
-            ...body,
+            ...cleanExisting,
+            ...cleanBody,
+            unitRate: resolvedRate,
             id: itemId
           };
 
@@ -1560,9 +1648,8 @@ const server = http.createServer(async (req, res) => {
               projectId: dbCache.inventory[itemIndex].projectId,
               quantity: Math.abs(diff),
               unit: dbCache.inventory[itemIndex].unit,
-              unitRate: dbCache.inventory[itemIndex].standardPrice,
-              subsidizedRate: dbCache.inventory[itemIndex].subsidizedPrice,
-              totalValue: Math.abs(diff) * dbCache.inventory[itemIndex].subsidizedPrice,
+              unitRate: resolvedRate,
+              totalValue: Math.abs(diff) * resolvedRate,
               challanNo: 'MANUAL-EDIT',
               vehicleNo: 'N/A',
               receivedBy: 'Manual Adjustment',
@@ -1599,6 +1686,7 @@ const server = http.createServer(async (req, res) => {
 
         const previousQty = Number(item.quantity) || 0;
         const newQty = Math.max(0, previousQty + delta);
+        const itemRate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
         item.quantity = newQty;
         item.lastRestocked = new Date().toISOString();
 
@@ -1612,9 +1700,8 @@ const server = http.createServer(async (req, res) => {
           projectId: item.projectId,
           quantity: Math.abs(delta),
           unit: item.unit,
-          unitRate: item.standardPrice,
-          subsidizedRate: item.subsidizedPrice,
-          totalValue: Math.abs(delta) * item.subsidizedPrice,
+          unitRate: itemRate,
+          totalValue: Math.abs(delta) * itemRate,
           challanNo: body.challanNo || (delta > 0 ? 'QUICK-ADD' : 'QUICK-ISSUE'),
           vehicleNo: body.vehicleNo || 'Quick Shortcut',
           receivedBy: body.receivedBy || 'Site Operator',
@@ -1645,13 +1732,9 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 404, { error: 'Preset material not found' });
         }
 
-        const stdPrice = body.customStandardPrice !== undefined
-          ? Number(body.customStandardPrice)
-          : preset.defaultStandardPrice;
-
-        const subPrice = body.customSubsidizedPrice !== undefined
-          ? Number(body.customSubsidizedPrice)
-          : preset.defaultSubsidizedPrice;
+        const unitRate = Number(
+          body.customRate ?? body.customUnitRate ?? preset.defaultRate ?? preset.defaultSubsidizedPrice ?? preset.defaultStandardPrice
+        ) || 0;
 
         const qty = Number(quantity) || 10;
 
@@ -1662,8 +1745,7 @@ const server = http.createServer(async (req, res) => {
         if (existing) {
           existing.quantity = Number(existing.quantity) + qty;
           existing.lastRestocked = new Date().toISOString();
-          existing.standardPrice = stdPrice;
-          existing.subsidizedPrice = subPrice;
+          existing.unitRate = unitRate;
 
           dbCache.transactions.unshift({
             id: 'tx_' + crypto.randomUUID().slice(0, 8),
@@ -1674,13 +1756,12 @@ const server = http.createServer(async (req, res) => {
             projectId: projectId,
             quantity: qty,
             unit: existing.unit,
-            unitRate: stdPrice,
-            subsidizedRate: subPrice,
-            totalValue: qty * subPrice,
+            unitRate: unitRate,
+            totalValue: qty * unitRate,
             challanNo: body.challanNo || 'PRESET-ADD',
             vehicleNo: 'Supplier Direct',
             receivedBy: body.receivedBy || 'Site Supervisor',
-            notes: `Added ${qty} ${existing.unit} via Preset Quick-Add`
+            notes: `Added ${qty} ${existing.unit} via Catalog Quick-Add`
           });
 
           saveDatabase();
@@ -1701,12 +1782,7 @@ const server = http.createServer(async (req, res) => {
           unit: preset.unit,
           quantity: qty,
           minStockAlert: preset.defaultMinAlert || 10,
-          standardPrice: stdPrice,
-          subsidizedPrice: subPrice,
-          subsidyType: 'flat',
-          subsidyValue: stdPrice - subPrice,
-          subsidyScheme: preset.subsidyScheme || 'Standard Builder Discount',
-          subsidyStatus: 'Approved',
+          unitRate: unitRate,
           deliveryETA: 'In Stock',
           supplier: body.supplier || 'Authorized Manufacturer Dealer',
           supplierContact: body.supplierContact || '',
@@ -1726,9 +1802,8 @@ const server = http.createServer(async (req, res) => {
           projectId: projectId,
           quantity: qty,
           unit: newItem.unit,
-          unitRate: stdPrice,
-          subsidizedRate: subPrice,
-          totalValue: qty * subPrice,
+          unitRate: unitRate,
+          totalValue: qty * unitRate,
           challanNo: body.challanNo || 'PRESET-INIT',
           vehicleNo: 'Supplier Direct',
           receivedBy: body.receivedBy || 'Site Supervisor',
@@ -1770,6 +1845,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 404, { error: 'Destination project site not found' });
         }
 
+        const sourceRate = Number(sourceItem.unitRate ?? sourceItem.subsidizedPrice ?? sourceItem.standardPrice) || 0;
         sourceItem.quantity = Number(sourceItem.quantity) - qty;
 
         let targetItem = dbCache.inventory.find(
@@ -1789,12 +1865,7 @@ const server = http.createServer(async (req, res) => {
             unit: sourceItem.unit,
             quantity: qty,
             minStockAlert: sourceItem.minStockAlert,
-            standardPrice: sourceItem.standardPrice,
-            subsidizedPrice: sourceItem.subsidizedPrice,
-            subsidyType: sourceItem.subsidyType,
-            subsidyValue: sourceItem.subsidyValue,
-            subsidyScheme: sourceItem.subsidyScheme,
-            subsidyStatus: sourceItem.subsidyStatus || 'Approved',
+            unitRate: sourceRate,
             deliveryETA: 'Transferred',
             supplier: sourceItem.supplier,
             supplierContact: sourceItem.supplierContact,
@@ -1815,9 +1886,8 @@ const server = http.createServer(async (req, res) => {
           toProjectId: targetProjectId,
           quantity: qty,
           unit: sourceItem.unit,
-          unitRate: sourceItem.standardPrice,
-          subsidizedRate: sourceItem.subsidizedPrice,
-          totalValue: qty * sourceItem.subsidizedPrice,
+          unitRate: sourceRate,
+          totalValue: qty * sourceRate,
           challanNo: body.challanNo || 'TRF-' + Math.floor(1000 + Math.random() * 9000),
           vehicleNo: body.vehicleNo || 'Site Logistics Truck',
           receivedBy: body.receivedBy || targetProj.supervisorName || 'Site Incharge',
@@ -1854,8 +1924,8 @@ const server = http.createServer(async (req, res) => {
         item.quantity = Number(item.quantity) + qty;
         item.lastRestocked = new Date().toISOString();
 
-        if (body.standardPrice) item.standardPrice = Number(body.standardPrice);
-        if (body.subsidizedPrice) item.subsidizedPrice = Number(body.subsidizedPrice);
+        if (body.unitRate) item.unitRate = Number(body.unitRate);
+        const itemRate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
 
         const tx = {
           id: 'tx_' + crypto.randomUUID().slice(0, 8),
@@ -1866,9 +1936,8 @@ const server = http.createServer(async (req, res) => {
           projectId: item.projectId,
           quantity: qty,
           unit: item.unit,
-          unitRate: item.standardPrice,
-          subsidizedRate: item.subsidizedPrice,
-          totalValue: qty * item.subsidizedPrice,
+          unitRate: itemRate,
+          totalValue: qty * itemRate,
           challanNo: challanNo || 'INW-' + Math.floor(1000 + Math.random() * 9000),
           vehicleNo: vehicleNo || 'Supplier Delivery',
           receivedBy: receivedBy || 'Store Incharge',
@@ -1900,6 +1969,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         item.quantity = Number(item.quantity) - qty;
+        const itemRate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
 
         const tx = {
           id: 'tx_' + crypto.randomUUID().slice(0, 8),
@@ -1910,9 +1980,8 @@ const server = http.createServer(async (req, res) => {
           projectId: item.projectId,
           quantity: qty,
           unit: item.unit,
-          unitRate: item.standardPrice,
-          subsidizedRate: item.subsidizedPrice,
-          totalValue: qty * item.subsidizedPrice,
+          unitRate: itemRate,
+          totalValue: qty * itemRate,
           challanNo: challanNo || 'ISSUE-' + Math.floor(1000 + Math.random() * 9000),
           vehicleNo: 'Site Consumption',
           receivedBy: receivedBy || 'Work Foreman',
@@ -1928,7 +1997,8 @@ const server = http.createServer(async (req, res) => {
       // 11. Settings update
       if (pathname === '/api/settings' && method === 'POST') {
         const body = await parseJsonBody(req);
-        dbCache.settings = { ...dbCache.settings, ...body };
+        const { auth: _ignoreAuth, ...safeUpdates } = body;
+        dbCache.settings = { ...dbCache.settings, ...safeUpdates };
         saveDatabase();
         return sendJson(res, 200, { success: true, settings: dbCache.settings });
       }
@@ -1939,35 +2009,37 @@ const server = http.createServer(async (req, res) => {
         let csv = '';
 
         if (type === 'inventory') {
-          csv = 'Project ID,Project Name,Item ID,Item Name,Category,Unit,Quantity,Min Alert,Standard Unit Rate,Subsidized Unit Rate,Total Standard Cost,Total Subsidized Cost,Net Subsidy Savings,Subsidy Scheme,Subsidy Status,Delivery Status,Supplier,Location in Site\n';
+          csv = 'Project ID,Project Name,Item ID,Item Name,Category,Unit,Quantity,Min Alert,Unit Rate,Total Stock Value,Delivery Status,Supplier,Location in Site\n';
           dbCache.inventory.forEach(item => {
             const proj = dbCache.projects.find(p => p.id === item.projectId);
             const projName = proj ? proj.name : item.projectId;
-            const stdVal = item.quantity * item.standardPrice;
-            const subVal = item.quantity * item.subsidizedPrice;
-            const savings = stdVal - subVal;
+            const rate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
+            const totalVal = (Number(item.quantity) || 0) * rate;
 
-            csv += `"${item.projectId}","${projName}","${item.id}","${item.name}","${item.category}","${item.unit}",${item.quantity},${item.minStockAlert},${item.standardPrice},${item.subsidizedPrice},${stdVal},${subVal},${savings},"${item.subsidyScheme || ''}","${item.subsidyStatus || 'Approved'}","${item.deliveryETA || 'In Stock'}","${item.supplier || ''}","${item.locationInSite || ''}"\n`;
+            csv += `"${item.projectId}","${projName}","${item.id}","${item.name}","${item.category}","${item.unit}",${item.quantity},${item.minStockAlert},${rate},${totalVal},"${item.deliveryETA || 'In Stock'}","${item.supplier || ''}","${item.locationInSite || ''}"\n`;
           });
 
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': `attachment; filename="inventory_report_${new Date().toISOString().split('T')[0]}.csv"`
+            'Content-Disposition': `attachment; filename="inventory_report_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
           });
           return res.end(csv);
         }
 
         if (type === 'transactions') {
-          csv = 'Date,Type,Challan No,Material Name,Project,To Project,Quantity,Unit,Standard Rate,Subsidized Rate,Total Value,Vehicle No,Received By,Notes\n';
+          csv = 'Date,Type,Challan No,Material Name,Project,To Project,Quantity,Unit,Unit Rate,Total Value,Vehicle No,Received By,Notes\n';
           dbCache.transactions.forEach(tx => {
             const p = dbCache.projects.find(proj => proj.id === tx.projectId);
             const toP = tx.toProjectId ? dbCache.projects.find(proj => proj.id === tx.toProjectId) : null;
-            csv += `"${tx.date}","${tx.type}","${tx.challanNo || ''}","${tx.itemName}","${p ? p.name : tx.projectId}","${toP ? toP.name : (tx.toProjectId || '')}",${tx.quantity},"${tx.unit}",${tx.unitRate},${tx.subsidizedRate},${tx.totalValue},"${tx.vehicleNo || ''}","${tx.receivedBy || ''}","${tx.notes || ''}"\n`;
+            const rate = Number(tx.unitRate ?? tx.subsidizedRate) || 0;
+            csv += `"${tx.date}","${tx.type}","${tx.challanNo || ''}","${tx.itemName}","${p ? p.name : tx.projectId}","${toP ? toP.name : (tx.toProjectId || '')}",${tx.quantity},"${tx.unit}",${rate},${tx.totalValue},"${tx.vehicleNo || ''}","${tx.receivedBy || ''}","${tx.notes || ''}"\n`;
           });
 
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': `attachment; filename="transactions_log_${new Date().toISOString().split('T')[0]}.csv"`
+            'Content-Disposition': `attachment; filename="transactions_log_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
           });
           return res.end(csv);
         }
@@ -1981,7 +2053,8 @@ const server = http.createServer(async (req, res) => {
 
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': `attachment; filename="workforce_directory_${new Date().toISOString().split('T')[0]}.csv"`
+            'Content-Disposition': `attachment; filename="workforce_directory_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
           });
           return res.end(csv);
         }
@@ -1995,7 +2068,8 @@ const server = http.createServer(async (req, res) => {
 
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': `attachment; filename="salary_payroll_report_${new Date().toISOString().split('T')[0]}.csv"`
+            'Content-Disposition': `attachment; filename="salary_payroll_report_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
           });
           return res.end(csv);
         }
@@ -2004,16 +2078,26 @@ const server = http.createServer(async (req, res) => {
       // 13. Backup
       if (pathname === '/api/backup') {
         if (method === 'GET') {
+          const safeBackup = JSON.parse(JSON.stringify(dbCache));
+          if (safeBackup.settings && safeBackup.settings.auth) {
+            delete safeBackup.settings.auth.password;
+            delete safeBackup.settings.auth.pin;
+            delete safeBackup.settings.auth.supervisorPin;
+          }
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Content-Disposition': `attachment; filename="realestate_inventory_backup_${new Date().toISOString().split('T')[0]}.json"`
+            'Content-Disposition': `attachment; filename="amitus_infra_backup_${new Date().toISOString().split('T')[0]}.json"`,
+            ...SECURITY_HEADERS
           });
-          return res.end(JSON.stringify(dbCache, null, 2));
+          return res.end(JSON.stringify(safeBackup, null, 2));
         }
         if (method === 'POST') {
           const body = await parseJsonBody(req);
           if (body.projects && body.inventory) {
+            const existingAuth = dbCache.settings && dbCache.settings.auth ? dbCache.settings.auth : {};
             dbCache = body;
+            dbCache.settings = dbCache.settings || {};
+            dbCache.settings.auth = { ...existingAuth, ...(dbCache.settings.auth || {}) };
             saveDatabase();
             return sendJson(res, 200, { success: true, message: 'Database restored successfully' });
           } else {

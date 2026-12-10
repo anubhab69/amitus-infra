@@ -147,14 +147,39 @@ function showToast(message, type = 'success') {
   }, 3500);
 }
 
+// Unified Authenticated Fetch Helper
+async function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (state.auth && state.auth.token) {
+    headers['Authorization'] = 'Bearer ' + state.auth.token;
+  }
+  const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 && !url.includes('/api/auth/') && url !== '/api/data') {
+    state.auth.isAuthenticated = false;
+    state.auth.token = null;
+    state.auth.role = null;
+    localStorage.removeItem('amitus_auth_token');
+    localStorage.removeItem('amitus_auth_role');
+    sessionStorage.removeItem('amitus_auth_token');
+    sessionStorage.removeItem('amitus_auth_role');
+    updateAuthHeaderUi();
+    openDirectorLoginModal();
+  }
+  return res;
+}
+
+function getItemRate(item) {
+  return Number(item?.unitRate ?? item?.subsidizedPrice ?? item?.standardPrice) || 0;
+}
+
+function getPresetRate(preset) {
+  return Number(preset?.defaultRate ?? preset?.defaultSubsidizedPrice ?? preset?.defaultStandardPrice) || 0;
+}
+
 // API Loader
 async function loadData() {
   try {
-    const headers = {};
-    if (state.auth && state.auth.token) {
-      headers['Authorization'] = 'Bearer ' + state.auth.token;
-    }
-    const res = await fetch('/api/data', { headers });
+    const res = await apiFetch('/api/data');
     if (!res.ok) {
       if (res.status === 401) {
         state.auth.isAuthenticated = false;
@@ -168,7 +193,6 @@ async function loadData() {
     state.auth.isAuthenticated = !!data.authenticated;
     if (data.role) state.auth.role = data.role;
     if (data.user) state.auth.user = data.user;
-    updateAuthHeaderUi();
 
     if (!state.auth.isAuthenticated) {
       state.activeTab = 'home';
@@ -188,6 +212,7 @@ async function loadData() {
     state.presets = data.presets || [];
     state.stats = data.stats || {};
 
+    updateAuthHeaderUi();
     updateHeaderSelectors();
     updatePayrollEmployeeDropdown();
     renderActiveTab();
@@ -235,14 +260,6 @@ function openSiteDetail(projectId) {
   const project = state.projects.find(p => p.id === projectId);
   if (!project) return;
 
-  // Make the dynamic dedicated project tab button visible & update label
-  const siteTabBtn = document.getElementById('nav-tab-site-detail');
-  const siteTabName = document.getElementById('nav-tab-site-name');
-  if (siteTabBtn && siteTabName) {
-    siteTabName.textContent = `${project.name} [${project.code}]`;
-    siteTabBtn.style.display = 'inline-flex';
-  }
-
   // Sync header selector
   const headerSelect = document.getElementById('header-project-select');
   if (headerSelect) headerSelect.value = projectId;
@@ -251,38 +268,72 @@ function openSiteDetail(projectId) {
   showToast(`Opened Site Command Center: ${project.name}`, 'info');
 }
 
+function closeSiteDetailTab(e) {
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  state.selectedProjectId = 'all';
+  const headerSelect = document.getElementById('header-project-select');
+  if (headerSelect) headerSelect.value = 'all';
+  if (state.activeTab === 'site-detail') {
+    switchTab('dashboard');
+  } else {
+    renderDynamicNavBar();
+    renderActiveTab();
+  }
+}
+
+let globalUiListenersBound = false;
+
 // Event Listeners Setup
 function setupEventListeners() {
-  document.querySelectorAll('.nav-tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      switchTab(btn.dataset.tab);
-    });
-  });
+  if (!globalUiListenersBound) {
+    globalUiListenersBound = true;
 
-  const headerSelect = document.getElementById('header-project-select');
-  if (headerSelect) {
-    headerSelect.addEventListener('change', (e) => {
-      const val = e.target.value;
-      if (val === 'all') {
-        state.selectedProjectId = 'all';
-        const siteTabBtn = document.getElementById('nav-tab-site-detail');
-        if (siteTabBtn) siteTabBtn.style.display = 'none';
-        if (state.activeTab === 'site-detail') {
-          switchTab('dashboard');
-        } else {
-          renderActiveTab();
-        }
-      } else {
-        openSiteDetail(val);
+    window.addEventListener('scroll', () => {
+      const hdr = document.querySelector('header.app-header');
+      if (hdr) hdr.classList.toggle('scrolled', window.scrollY > 8);
+    }, { passive: true });
+
+    window.addEventListener('resize', () => {
+      if (typeof updateNavScrollButtons === 'function') updateNavScrollButtons();
+    });
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('nav-quick-menu-wrap');
+      const dd = document.getElementById('nav-quick-dropdown');
+      if (wrap && dd && !wrap.contains(e.target)) {
+        dd.classList.remove('open');
       }
     });
+
+    const navBar = document.getElementById('main-nav-tabs');
+    if (navBar) {
+      navBar.addEventListener('scroll', () => {
+        if (typeof updateNavScrollButtons === 'function') updateNavScrollButtons();
+      }, { passive: true });
+    }
+
+    const headerSelect = document.getElementById('header-project-select');
+    if (headerSelect) {
+      headerSelect.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (val === 'all') {
+          closeSiteDetailTab();
+        } else {
+          openSiteDetail(val);
+        }
+      });
+    }
+
+    const themeBtn = document.getElementById('theme-toggle-btn');
+    if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
   }
 
-  const themeBtn = document.getElementById('theme-toggle-btn');
-  if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
-
   const searchInput = document.getElementById('global-search-input');
-  if (searchInput) {
+  if (searchInput && !searchInput.dataset.bound) {
+    searchInput.dataset.bound = '1';
     searchInput.addEventListener('input', (e) => {
       state.searchQuery = e.target.value.toLowerCase().trim();
       renderActiveTab();
@@ -290,7 +341,8 @@ function setupEventListeners() {
   }
 
   const categoryFilter = document.getElementById('filter-category-select');
-  if (categoryFilter) {
+  if (categoryFilter && !categoryFilter.dataset.bound) {
+    categoryFilter.dataset.bound = '1';
     categoryFilter.addEventListener('change', (e) => {
       state.filterCategory = e.target.value;
       renderActiveTab();
@@ -298,7 +350,8 @@ function setupEventListeners() {
   }
 
   const statusFilter = document.getElementById('filter-status-select');
-  if (statusFilter) {
+  if (statusFilter && !statusFilter.dataset.bound) {
+    statusFilter.dataset.bound = '1';
     statusFilter.addEventListener('change', (e) => {
       state.filterStatus = e.target.value;
       renderActiveTab();
@@ -417,9 +470,9 @@ function switchTab(tab) {
     return;
   }
   state.activeTab = tab;
-  document.querySelectorAll('.nav-tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.tab === tab);
-  });
+  const dd = document.getElementById('nav-quick-dropdown');
+  if (dd) dd.classList.remove('open');
+  renderDynamicNavBar();
   renderActiveTab();
 }
 
@@ -451,18 +504,7 @@ function renderActiveTab() {
     );
   }
 
-  const invCounter = document.getElementById('counter-inventory');
-  if (invCounter) invCounter.textContent = state.inventory.length;
-  const projCounter = document.getElementById('counter-projects');
-  if (projCounter) projCounter.textContent = state.projects.length;
-  const cntAtt = document.getElementById('counter-attendance');
-  if (cntAtt) cntAtt.textContent = (state.attendance || []).filter(a => a.date === (state.selectedHaziraDate || new Date().toISOString().slice(0, 10)) && a.status === 'present').length;
-  const cntFlats = document.getElementById('counter-flats');
-  if (cntFlats) cntFlats.textContent = (state.flats || []).length;
-  const cntSup = document.getElementById('counter-suppliers');
-  if (cntSup) cntSup.textContent = (state.suppliers || []).length;
-  const empCounter = document.getElementById('counter-employees');
-  if (empCounter) empCounter.textContent = state.employees.length;
+  renderDynamicNavBar();
 
   switch (state.activeTab) {
     case 'home':
@@ -512,18 +554,19 @@ function renderActiveTab() {
 
 // 1. Dashboard View (Minimalist & Staffing Integrated)
 function renderDashboard(container, filteredItems) {
-  let stdTotal = 0;
-  let subTotal = 0;
+  let totalStockValue = 0;
   let lowCount = 0;
+  let outCount = 0;
 
   filteredItems.forEach(i => {
-    stdTotal += (i.quantity * i.standardPrice);
-    subTotal += (i.quantity * i.subsidizedPrice);
-    if (i.quantity <= i.minStockAlert) lowCount++;
+    totalStockValue += ((Number(i.quantity) || 0) * getItemRate(i));
+    if (i.quantity <= 0) {
+      outCount++;
+      lowCount++;
+    } else if (i.quantity <= i.minStockAlert) {
+      lowCount++;
+    }
   });
-
-  const savings = stdTotal - subTotal;
-  const savingsPct = stdTotal > 0 ? ((savings / stdTotal) * 100).toFixed(1) : 0;
 
   let activeStaffNeeded = 0;
   let activeStaffDeployed = 0;
@@ -533,11 +576,15 @@ function renderDashboard(container, filteredItems) {
     ? state.projects
     : state.projects.filter(p => p.id === state.selectedProjectId);
 
+  let totalProgress = 0;
   relevantProjects.forEach(p => {
     activeStaffNeeded += Number(p.staffNeeded) || 0;
     activeStaffDeployed += Number(p.staffDeployed) || 0;
     activeLabourCost += (Number(p.staffDeployed) || 0) * (Number(p.dailyWageRate) || 650);
+    totalProgress += Number(p.progressPct) || 0;
   });
+
+  const avgProgress = relevantProjects.length > 0 ? Math.round(totalProgress / relevantProjects.length) : 0;
 
   const staffRatio = activeStaffNeeded > 0
     ? Math.round((activeStaffDeployed / activeStaffNeeded) * 100)
@@ -594,30 +641,30 @@ function renderDashboard(container, filteredItems) {
       </div>
     </div>
 
-    <!-- Minimalist KPI Grid (Financials + Workforce) -->
+    <!-- Minimalist KPI Grid (Stock Valuation + Workforce + Alerts) -->
     <div class="kpi-grid">
-      <!-- 1. Market vs Subsidized Valuation -->
+      <!-- 1. Total Stock Valuation -->
       <div class="kpi-card">
         <div class="kpi-header">
-          <span class="kpi-label">Subsidized Material Cost</span>
+          <span class="kpi-label">Total Stock Valuation</span>
           <span class="kpi-indicator" style="background:var(--accent-blue);"></span>
         </div>
-        <div class="kpi-value">${formatCompactCurrency(subTotal)}</div>
+        <div class="kpi-value">${formatCompactCurrency(totalStockValue)}</div>
         <div class="kpi-sub">
-          <span>Market List Price:</span>
-          <strong>${formatCurrency(stdTotal)}</strong>
+          <span>Exact Total:</span>
+          <strong>${formatCurrency(totalStockValue)}</strong>
         </div>
       </div>
 
-      <!-- 2. Net Subsidy / Savings -->
+      <!-- 2. Active Construction Sites -->
       <div class="kpi-card">
         <div class="kpi-header">
-          <span class="kpi-label">Net Subsidy Saved</span>
-          <span class="badge badge-success" style="font-size:0.675rem;">${savingsPct}% Saved</span>
+          <span class="kpi-label">Active Construction Sites</span>
+          <span class="badge badge-info" style="font-size:0.675rem;">Avg ${avgProgress}% Done</span>
         </div>
-        <div class="kpi-value" style="color:var(--success);">${formatCompactCurrency(savings)}</div>
+        <div class="kpi-value" style="color:var(--primary);">${relevantProjects.length} <span style="font-size:0.95rem;font-weight:600;color:var(--text-muted);">Sites</span></div>
         <div class="kpi-sub">
-          <span>Total savings: ${formatCurrency(savings)}</span>
+          <span>Tracked across Agartala & Tripura</span>
         </div>
       </div>
 
@@ -645,7 +692,7 @@ function renderDashboard(container, filteredItems) {
         </div>
         <div class="kpi-value">${filteredItems.length} <span style="font-size:0.95rem;font-weight:600;color:var(--text-muted);">Materials</span></div>
         <div class="kpi-sub">
-          <span>${relevantProjects.length} Construction Sites Tracked</span>
+          <span>${outCount > 0 ? `${outCount} out of stock` : 'All critical materials monitored'}</span>
         </div>
       </div>
     </div>
@@ -660,9 +707,7 @@ function renderDashboard(container, filteredItems) {
         <div class="projects-grid">
           ${relevantProjects.map(p => {
             const pItems = state.inventory.filter(i => i.projectId === p.id);
-            const pSub = pItems.reduce((acc, i) => acc + (i.quantity * i.subsidizedPrice), 0);
-            const pStd = pItems.reduce((acc, i) => acc + (i.quantity * i.standardPrice), 0);
-            const pSavings = pStd - pSub;
+            const pVal = pItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
             const pLow = pItems.filter(i => i.quantity <= i.minStockAlert).length;
             const staffPct = p.staffNeeded > 0 ? Math.min(100, Math.round(((p.staffDeployed || 0) / p.staffNeeded) * 100)) : 100;
             const cleanPhone = (p.supervisorPhone || '').replace(/[^0-9]/g, '');
@@ -726,12 +771,12 @@ function renderDashboard(container, filteredItems) {
                   <!-- Metrics -->
                   <div class="project-stats-grid">
                     <div class="stat-box">
-                      <span class="stat-label">Subsidized Spend</span>
-                      <span class="stat-val">${formatCompactCurrency(pSub)}</span>
+                      <span class="stat-label">Stock Value</span>
+                      <span class="stat-val">${formatCompactCurrency(pVal)}</span>
                     </div>
                     <div class="stat-box">
-                      <span class="stat-label">Subsidy Saved</span>
-                      <span class="stat-val" style="color:var(--success);">${formatCompactCurrency(pSavings)}</span>
+                      <span class="stat-label">Materials</span>
+                      <span class="stat-val" style="${pLow > 0 ? 'color:var(--warning);' : ''}">${pItems.length} (${pLow} low)</span>
                     </div>
                   </div>
 
@@ -782,8 +827,8 @@ function renderDashboard(container, filteredItems) {
               <th>Material</th>
               <th>Site</th>
               <th>Current Stock</th>
-              <th>Subsidized Rate</th>
-              <th>Total Cost</th>
+              <th>Unit Rate</th>
+              <th>Total Value</th>
               <th>Delivery Status</th>
               <th>Quick Increment</th>
             </tr>
@@ -792,7 +837,8 @@ function renderDashboard(container, filteredItems) {
             ${filteredItems.slice(0, 8).map(item => {
               const proj = state.projects.find(p => p.id === item.projectId);
               const isLow = item.quantity <= item.minStockAlert;
-              const subVal = item.quantity * item.subsidizedPrice;
+              const rate = getItemRate(item);
+              const totalVal = (Number(item.quantity) || 0) * rate;
 
               return `
                 <tr>
@@ -810,11 +856,11 @@ function renderDashboard(container, filteredItems) {
                     ${isLow ? `<span class="cell-sub" style="color:var(--danger);margin-left:0.25rem;">(Min: ${item.minStockAlert})</span>` : ''}
                   </td>
                   <td>
-                    <div class="cell-bold">${formatCurrency(item.subsidizedPrice)}</div>
-                    <div class="cell-sub" style="color:var(--success);">${item.subsidyScheme || 'Subsidized'}</div>
+                    <div class="cell-bold">${formatCurrency(rate)}</div>
+                    <div class="cell-sub">per ${item.unit}</div>
                   </td>
                   <td>
-                    <div class="cell-bold">${formatCurrency(subVal)}</div>
+                    <div class="cell-bold">${formatCurrency(totalVal)}</div>
                   </td>
                   <td>
                     <span class="badge badge-neutral">${item.deliveryETA || 'In Stock'}</span>
@@ -856,9 +902,7 @@ function renderProjects(container) {
     <div class="projects-grid">
       ${state.projects.map(p => {
         const pItems = state.inventory.filter(i => i.projectId === p.id);
-        const stdCost = pItems.reduce((acc, i) => acc + (i.quantity * i.standardPrice), 0);
-        const subCost = pItems.reduce((acc, i) => acc + (i.quantity * i.subsidizedPrice), 0);
-        const savings = stdCost - subCost;
+        const stockVal = pItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
         const lowStock = pItems.filter(i => i.quantity <= i.minStockAlert).length;
         const staffPct = p.staffNeeded > 0 ? Math.min(100, Math.round(((p.staffDeployed || 0) / p.staffNeeded) * 100)) : 100;
         const cleanPhone = (p.supervisorPhone || '').replace(/[^0-9]/g, '');
@@ -925,12 +969,12 @@ function renderProjects(container) {
               <!-- Financials -->
               <div class="project-stats-grid">
                 <div class="stat-box">
-                  <span class="stat-label">Subsidized Spend</span>
-                  <span class="stat-val">${formatCompactCurrency(subCost)}</span>
+                  <span class="stat-label">Stock Value</span>
+                  <span class="stat-val">${formatCompactCurrency(stockVal)}</span>
                 </div>
                 <div class="stat-box">
-                  <span class="stat-label">Subsidy Saved</span>
-                  <span class="stat-val" style="color:var(--success);">${formatCompactCurrency(savings)}</span>
+                  <span class="stat-label">Completion</span>
+                  <span class="stat-val" style="color:var(--primary);">${p.progressPct || 0}%</span>
                 </div>
                 <div class="stat-box">
                   <span class="stat-label">Budget</span>
@@ -938,7 +982,7 @@ function renderProjects(container) {
                 </div>
                 <div class="stat-box">
                   <span class="stat-label">Stock Items</span>
-                  <span class="stat-val">${pItems.length} (${lowStock} low)</span>
+                  <span class="stat-val" style="${lowStock > 0 ? 'color:var(--warning);' : ''}">${pItems.length} (${lowStock} low)</span>
                 </div>
               </div>
 
@@ -1016,12 +1060,9 @@ function renderSiteDetail(container) {
   const siteTotalPaid = sitePayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
   const siteTotalAdvances = sitePayments.filter(p => p.type === 'Advance Payout').reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
 
-  const stdCost = siteItems.reduce((acc, i) => acc + (i.quantity * i.standardPrice), 0);
-  const subCost = siteItems.reduce((acc, i) => acc + (i.quantity * i.subsidizedPrice), 0);
-  const savings = stdCost - subCost;
-  const savingsPct = stdCost > 0 ? ((savings / stdCost) * 100).toFixed(1) : 0;
+  const siteStockValue = siteItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
   const lowStockCount = siteItems.filter(i => i.quantity <= i.minStockAlert).length;
-  const budgetUsedPct = project.budget > 0 ? Math.min(100, Math.round((subCost / project.budget) * 100)) : 0;
+  const budgetUsedPct = project.budget > 0 ? Math.min(100, Math.round((siteStockValue / project.budget) * 100)) : 0;
   const staffPct = project.staffNeeded > 0 ? Math.min(100, Math.round(((project.staffDeployed || 0) / project.staffNeeded) * 100)) : 100;
   const cleanPhone = (project.supervisorPhone || '').replace(/[^0-9]/g, '');
   const dailyWage = (Number(project.staffDeployed || 0) * Number(project.dailyWageRate || 650));
@@ -1050,39 +1091,41 @@ function renderSiteDetail(container) {
         <button class="btn btn-sm" onclick="openOutwardModalForProject('${project.id}')">
           📤 Issue Material <span class="kbd">O</span>
         </button>
-        <button class="btn btn-sm" onclick="printSiteBOQ('${project.id}')">
-          🖨️ Print BOQ
-        </button>
-        <button class="btn btn-sm" onclick="editProjectModal('${project.id}')">
-          ✏️ Edit Site
-        </button>
+        ${state.auth?.role === 'director' ? `
+          <button class="btn btn-sm" onclick="printSiteBOQ('${project.id}')">
+            🖨️ Print BOQ
+          </button>
+          <button class="btn btn-sm" onclick="editProjectModal('${project.id}')">
+            ✏️ Edit Site
+          </button>
+        ` : ''}
       </div>
     </div>
 
     <!-- 4 KPI Cards Specific to this Project -->
     <div class="kpi-grid">
-      <!-- 1. Site Financial Spend -->
+      <!-- 1. Site Material Stock Value -->
       <div class="kpi-card">
         <div class="kpi-header">
-          <span class="kpi-label">Site Material Cost</span>
+          <span class="kpi-label">Site Stock Valuation</span>
           <span class="kpi-indicator" style="background:var(--accent-blue);"></span>
         </div>
-        <div class="kpi-value">${formatCompactCurrency(subCost)}</div>
+        <div class="kpi-value">${formatCompactCurrency(siteStockValue)}</div>
         <div class="kpi-sub">
-          <span>Standard list:</span>
-          <strong>${formatCurrency(stdCost)}</strong>
+          <span>Exact value:</span>
+          <strong>${formatCurrency(siteStockValue)}</strong>
         </div>
       </div>
 
-      <!-- 2. Site Subsidies Saved -->
+      <!-- 2. Site Budget & Progress -->
       <div class="kpi-card">
         <div class="kpi-header">
-          <span class="kpi-label">Subsidy Savings on Site</span>
-          <span class="badge badge-success" style="font-size:0.675rem;">${savingsPct}% Saved</span>
+          <span class="kpi-label">Site Budget Allocation</span>
+          <span class="badge badge-info" style="font-size:0.675rem;">${budgetUsedPct}% In Stock</span>
         </div>
-        <div class="kpi-value" style="color:var(--success);">${formatCompactCurrency(savings)}</div>
+        <div class="kpi-value" style="color:var(--primary);">${formatCompactCurrency(project.budget)}</div>
         <div class="kpi-sub">
-          <span>Total saved: <strong>${formatCurrency(savings)}</strong></span>
+          <span>Civil Progress: <strong>${project.progressPct || 0}% Complete</strong></span>
         </div>
       </div>
 
@@ -1226,10 +1269,8 @@ function renderSiteDetail(container) {
               <th>Material Description & SKU</th>
               <th>Category</th>
               <th>Available Stock</th>
-              <th>Standard Rate</th>
-              <th>Subsidized Rate</th>
-              <th>Total Cost</th>
-              <th>Subsidy Saved</th>
+              <th>Unit Rate</th>
+              <th>Total Value</th>
               <th>Delivery Status</th>
               <th>1-Click Shortcuts</th>
               <th>Actions</th>
@@ -1238,7 +1279,7 @@ function renderSiteDetail(container) {
           <tbody>
             ${siteItems.length === 0 ? `
               <tr>
-                <td colspan="10" style="text-align:center;padding:2rem;color:var(--text-muted);">
+                <td colspan="8" style="text-align:center;padding:2rem;color:var(--text-muted);">
                   No materials recorded on this site yet.
                   <div style="margin-top:0.5rem;">
                     <button class="btn btn-sm" onclick="openPresetsModalForProject('${project.id}')">Add Materials from Common Catalog</button>
@@ -1248,10 +1289,8 @@ function renderSiteDetail(container) {
             ` : siteItems.map(item => {
               const isLow = item.quantity <= item.minStockAlert;
               const isOut = item.quantity <= 0;
-              const itemStdVal = item.quantity * item.standardPrice;
-              const itemSubVal = item.quantity * item.subsidizedPrice;
-              const itemSavings = itemStdVal - itemSubVal;
-              const itemSavingsPct = item.standardPrice > 0 ? (((item.standardPrice - item.subsidizedPrice) / item.standardPrice) * 100).toFixed(0) : 0;
+              const rate = getItemRate(item);
+              const itemVal = (Number(item.quantity) || 0) * rate;
 
               return `
                 <tr>
@@ -1272,19 +1311,11 @@ function renderSiteDetail(container) {
                     ${isLow ? `<div class="cell-sub" style="color:var(--danger);">Min: ${item.minStockAlert}</div>` : ''}
                   </td>
                   <td>
-                    <div>${formatCurrency(item.standardPrice)}</div>
+                    <div class="cell-bold">${formatCurrency(rate)}</div>
                     <div class="cell-sub">per ${item.unit}</div>
                   </td>
                   <td>
-                    <div class="cell-bold">${formatCurrency(item.subsidizedPrice)}</div>
-                    <div class="cell-sub" style="color:var(--success);">${itemSavingsPct > 0 ? `-${itemSavingsPct}% Subsidy` : 'Standard'}</div>
-                  </td>
-                  <td>
-                    <div class="cell-bold">${formatCurrency(itemSubVal)}</div>
-                  </td>
-                  <td>
-                    <div class="cell-bold" style="color:var(--success);">${formatCurrency(itemSavings)}</div>
-                    <div class="cell-sub" style="font-size:0.685rem;">${item.subsidyScheme || ''}</div>
+                    <div class="cell-bold">${formatCurrency(itemVal)}</div>
                   </td>
                   <td>
                     <span class="badge badge-neutral">${item.deliveryETA || 'In Stock'}</span>
@@ -1301,7 +1332,7 @@ function renderSiteDetail(container) {
                     <div style="display:flex;gap:0.25rem;">
                       <button class="btn btn-sm" title="Edit" onclick="editItemModal('${item.id}')">✏️</button>
                       <button class="btn btn-sm" title="Transfer" onclick="openTransferModalForItem('${item.id}')">🔄</button>
-                      <button class="btn btn-danger btn-sm" title="Delete" onclick="deleteItem('${item.id}')">🗑️</button>
+                      ${state.auth?.role === 'director' ? `<button class="btn btn-danger btn-sm" title="Delete" onclick="deleteItem('${item.id}')">🗑️</button>` : ''}
                     </div>
                   </td>
                 </tr>
@@ -1327,7 +1358,7 @@ function renderSiteDetail(container) {
               <th>Challan / Slip #</th>
               <th>Material</th>
               <th>Quantity</th>
-              <th>Subsidized Value</th>
+              <th>Total Value</th>
               <th>Vehicle / Notes</th>
               <th>Received By</th>
             </tr>
@@ -1515,9 +1546,8 @@ function printSiteBOQ(projectId) {
 // 4. FULL INVENTORY MANAGEMENT VIEW
 // ----------------------------------------------------
 function renderInventoryTable(container, filteredItems) {
-  const stdSum = filteredItems.reduce((acc, i) => acc + (i.quantity * i.standardPrice), 0);
-  const subSum = filteredItems.reduce((acc, i) => acc + (i.quantity * i.subsidizedPrice), 0);
-  const savSum = stdSum - subSum;
+  const totalSum = filteredItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
+  const lowCount = filteredItems.filter(i => i.quantity <= i.minStockAlert).length;
 
   container.innerHTML = `
     <div class="content-card">
@@ -1561,16 +1591,15 @@ function renderInventoryTable(container, filteredItems) {
         </div>
       </div>
 
-      <!-- Minimalist Financial Bar -->
+      <!-- Minimalist Valuation Bar -->
       <div style="background:var(--bg-subtle);padding:0.6rem 1.15rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;border-bottom:1px solid var(--border);font-size:0.775rem;">
         <div>
           Showing <strong>${filteredItems.length}</strong> items
           ${state.selectedProjectId !== 'all' ? ` for <strong>${state.projects.find(p => p.id === state.selectedProjectId)?.name}</strong>` : ' across all sites'}
         </div>
         <div style="display:flex;gap:1.25rem;">
-          <div>Standard Market Cost: <strong>${formatCurrency(stdSum)}</strong></div>
-          <div>Subsidized Net Cost: <strong>${formatCurrency(subSum)}</strong></div>
-          <div style="color:var(--success);">Net Subsidy Saved: <strong>${formatCurrency(savSum)}</strong></div>
+          <div>Total Stock Valuation: <strong style="color:var(--primary);">${formatCurrency(totalSum)}</strong></div>
+          <div style="color:${lowCount > 0 ? 'var(--warning)' : 'var(--success)'};">Low Stock Alerts: <strong>${lowCount}</strong></div>
         </div>
       </div>
 
@@ -1583,10 +1612,8 @@ function renderInventoryTable(container, filteredItems) {
               <th>Site Project</th>
               <th>Category</th>
               <th>Available Stock</th>
-              <th>Standard Rate</th>
-              <th>Subsidized Rate</th>
-              <th>Subsidized Total</th>
-              <th>Subsidy Saved</th>
+              <th>Unit Rate</th>
+              <th>Total Value</th>
               <th>Delivery Status</th>
               <th>1-Click Shortcuts</th>
               <th>Actions</th>
@@ -1595,7 +1622,7 @@ function renderInventoryTable(container, filteredItems) {
           <tbody>
             ${filteredItems.length === 0 ? `
               <tr>
-                <td colspan="11" style="text-align:center;padding:2.5rem;color:var(--text-muted);">
+                <td colspan="9" style="text-align:center;padding:2.5rem;color:var(--text-muted);">
                   <div style="font-weight:600;margin-bottom:0.25rem;">No construction materials found</div>
                   <div style="font-size:0.775rem;">Try adjusting filters or use the 1-Click Catalog to add materials instantly.</div>
                   <button class="btn btn-sm" style="margin-top:0.75rem;" onclick="openPresetsModal()">
@@ -1607,10 +1634,8 @@ function renderInventoryTable(container, filteredItems) {
               const proj = state.projects.find(p => p.id === item.projectId);
               const isLow = item.quantity <= item.minStockAlert;
               const isOut = item.quantity <= 0;
-              const itemStdVal = item.quantity * item.standardPrice;
-              const itemSubVal = item.quantity * item.subsidizedPrice;
-              const itemSavings = itemStdVal - itemSubVal;
-              const itemSavingsPct = item.standardPrice > 0 ? (((item.standardPrice - item.subsidizedPrice) / item.standardPrice) * 100).toFixed(0) : 0;
+              const rate = getItemRate(item);
+              const itemVal = (Number(item.quantity) || 0) * rate;
 
               return `
                 <tr>
@@ -1643,28 +1668,12 @@ function renderInventoryTable(container, filteredItems) {
                   </td>
 
                   <td>
-                    <div>${formatCurrency(item.standardPrice)}</div>
+                    <div class="cell-bold">${formatCurrency(rate)}</div>
                     <div class="cell-sub">per ${item.unit}</div>
                   </td>
 
                   <td>
-                    <div class="cell-bold">${formatCurrency(item.subsidizedPrice)}</div>
-                    <div class="cell-sub" style="color:var(--success);">
-                      ${itemSavingsPct > 0 ? `-${itemSavingsPct}% Subsidy` : 'Standard'}
-                    </div>
-                  </td>
-
-                  <td>
-                    <div class="cell-bold">${formatCurrency(itemSubVal)}</div>
-                  </td>
-
-                  <td>
-                    <div class="cell-bold" style="color:var(--success);">
-                      ${formatCurrency(itemSavings)}
-                    </div>
-                    <div class="cell-sub" style="font-size:0.685rem;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${item.subsidyScheme || ''}">
-                      ${item.subsidyScheme || ''}
-                    </div>
+                    <div class="cell-bold">${formatCurrency(itemVal)}</div>
                   </td>
 
                   <td>
@@ -1684,7 +1693,7 @@ function renderInventoryTable(container, filteredItems) {
                     <div style="display:flex;gap:0.25rem;">
                       <button class="btn btn-sm" title="Edit" onclick="editItemModal('${item.id}')">✏️</button>
                       <button class="btn btn-sm" title="Transfer" onclick="openTransferModalForItem('${item.id}')">🔄</button>
-                      <button class="btn btn-danger btn-sm" title="Delete" onclick="deleteItem('${item.id}')">🗑️</button>
+                      ${state.auth?.role === 'director' ? `<button class="btn btn-danger btn-sm" title="Delete" onclick="deleteItem('${item.id}')">🗑️</button>` : ''}
                     </div>
                   </td>
                 </tr>
@@ -1705,7 +1714,7 @@ function renderShortcutsCenter(container, filteredItems) {
     <div style="margin-bottom:1rem;">
       <h2 style="font-size:1.15rem;font-weight:700;">Fast Workflows & Operations Pad</h2>
       <p style="font-size:0.775rem;color:var(--text-muted);">
-        Rapid actions designed so your father doesn't have to manually fill out forms line by line.
+        Rapid 1-tap workflows for daily material receiving, inter-site transfers, and consumption tracking.
       </p>
     </div>
 
@@ -1716,7 +1725,7 @@ function renderShortcutsCenter(container, filteredItems) {
           <div style="font-size:1.5rem;margin-bottom:0.35rem;">⭐</div>
           <h3 style="font-size:0.95rem;font-weight:700;">1-Click Construction Catalog</h3>
           <p style="font-size:0.775rem;color:var(--text-muted);margin:0.25rem 0 0.65rem 0;">
-            25+ pre-loaded materials with pre-filled subsidized rates.
+            25+ pre-loaded construction materials with Agartala market rates.
           </p>
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span class="btn btn-sm">Open Catalog</span>
@@ -1780,7 +1789,7 @@ function renderShortcutsCenter(container, filteredItems) {
               <th>Material</th>
               <th>Site Project</th>
               <th>Current Stock</th>
-              <th>Subsidized Value</th>
+              <th>Stock Value</th>
               <th>Rapid Stock Increment Shortcuts</th>
               <th>Quick Decrement</th>
             </tr>
@@ -1788,7 +1797,7 @@ function renderShortcutsCenter(container, filteredItems) {
           <tbody>
             ${filteredItems.map(item => {
               const proj = state.projects.find(p => p.id === item.projectId);
-              const subVal = item.quantity * item.subsidizedPrice;
+              const totalVal = (Number(item.quantity) || 0) * getItemRate(item);
               return `
                 <tr>
                   <td>
@@ -1804,7 +1813,7 @@ function renderShortcutsCenter(container, filteredItems) {
                     </span>
                   </td>
                   <td>
-                    <div class="cell-bold">${formatCurrency(subVal)}</div>
+                    <div class="cell-bold">${formatCurrency(totalVal)}</div>
                   </td>
                   <td>
                     <div style="display:flex;gap:0.3rem;">
@@ -1865,7 +1874,7 @@ function renderTransactions(container) {
               <th>Source Site</th>
               <th>Destination</th>
               <th>Quantity</th>
-              <th>Subsidized Value</th>
+              <th>Total Value</th>
               <th>Vehicle / Note</th>
               <th>Received By</th>
             </tr>
@@ -1881,6 +1890,7 @@ function renderTransactions(container) {
               const p = state.projects.find(proj => proj.id === tx.projectId);
               const toP = tx.toProjectId ? state.projects.find(proj => proj.id === tx.toProjectId) : null;
               const typeBadge = tx.type === 'INWARD' ? 'badge-success' : (tx.type === 'TRANSFER' ? 'badge-info' : 'badge-neutral');
+              const rate = Number(tx.unitRate ?? tx.subsidizedRate) || 0;
 
               return `
                 <tr>
@@ -1911,7 +1921,7 @@ function renderTransactions(container) {
                   </td>
                   <td>
                     <div class="cell-bold">${formatCurrency(tx.totalValue)}</div>
-                    <div class="cell-sub">@ ${formatCurrency(tx.subsidizedRate)}</div>
+                    <div class="cell-sub">@ ${formatCurrency(rate)}</div>
                   </td>
                   <td>
                     <div>${tx.vehicleNo || 'Direct'}</div>
@@ -1932,10 +1942,9 @@ function renderTransactions(container) {
 
 // 7. Bill of Quantities (BOQ) & Valuation Statement
 function renderBOQReport(container, filteredItems) {
-  const stdTotal = filteredItems.reduce((acc, i) => acc + (i.quantity * i.standardPrice), 0);
-  const subTotal = filteredItems.reduce((acc, i) => acc + (i.quantity * i.subsidizedPrice), 0);
-  const totalSavings = stdTotal - subTotal;
-  const savingsPct = stdTotal > 0 ? ((totalSavings / stdTotal) * 100).toFixed(1) : 0;
+  const totalValuation = filteredItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
+  const categoriesCount = new Set(filteredItems.map(i => i.category)).size;
+  const lowCount = filteredItems.filter(i => i.quantity <= i.minStockAlert).length;
 
   const currentProjName = state.selectedProjectId === 'all'
     ? 'All Construction Sites Consolidated'
@@ -1946,7 +1955,7 @@ function renderBOQReport(container, filteredItems) {
       <div>
         <h2 style="font-size:1.15rem;font-weight:700;">Bill of Quantities (BOQ) & Valuation Statement</h2>
         <p style="font-size:0.775rem;color:var(--text-muted);">
-          Official printable material statement with standard list cost, subsidized net cost, and savings.
+          Official printable material stock and procurement valuation statement.
         </p>
       </div>
       <div style="display:flex;gap:0.4rem;">
@@ -1963,10 +1972,10 @@ function renderBOQReport(container, filteredItems) {
       <div style="border-bottom:1px solid var(--border);padding-bottom:1rem;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:flex-start;">
         <div>
           <h1 style="font-size:1.35rem;font-weight:800;letter-spacing:-0.02em;">
-            ${state.settings.businessName || 'REAL ESTATE & INFRASTRUCTURE DEVELOPERS'}
+            ${state.settings.businessName || 'AMITUS INFRA'}
           </h1>
           <div style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">
-            Official Materials Inventory Valuation & Subsidy Claim Statement
+            Official Materials Inventory & Valuation Statement
           </div>
           <div style="font-size:0.825rem;margin-top:0.35rem;">
             <strong>Target Site:</strong> ${currentProjName}
@@ -1982,19 +1991,19 @@ function renderBOQReport(container, filteredItems) {
       <!-- Financial Totals Block -->
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.85rem;margin-bottom:1.25rem;background:var(--bg-subtle);padding:0.85rem;border-radius:var(--radius-sm);border:1px solid var(--border);">
         <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Standard Market Valuation</div>
-          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;">${formatCurrency(stdTotal)}</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);">Normal supplier list price</div>
+          <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Total Stock Valuation</div>
+          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;color:var(--primary);">${formatCurrency(totalValuation)}</div>
+          <div style="font-size:0.7rem;color:var(--text-muted);">At current site purchase rates</div>
         </div>
         <div>
-          <div style="font-size:0.7rem;color:var(--text-main);text-transform:uppercase;font-weight:700;">Subsidized Net Material Cost</div>
-          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;">${formatCurrency(subTotal)}</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);">Actual procurement cost</div>
+          <div style="font-size:0.7rem;color:var(--text-main);text-transform:uppercase;font-weight:700;">Materials & Categories</div>
+          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;">${filteredItems.length} Items</div>
+          <div style="font-size:0.7rem;color:var(--text-muted);">Across ${categoriesCount} trade categories</div>
         </div>
         <div>
-          <div style="font-size:0.7rem;color:var(--success);text-transform:uppercase;font-weight:700;">Total Subsidy Savings</div>
-          <div style="font-size:1.25rem;font-weight:800;color:var(--success);margin-top:0.2rem;">${formatCurrency(totalSavings)}</div>
-          <div style="font-size:0.7rem;color:var(--success);font-weight:600;">${savingsPct}% Total Subsidy Savings</div>
+          <div style="font-size:0.7rem;color:${lowCount > 0 ? 'var(--danger)' : 'var(--success)'};text-transform:uppercase;font-weight:700;">Low Stock Alerts</div>
+          <div style="font-size:1.25rem;font-weight:800;color:${lowCount > 0 ? 'var(--danger)' : 'var(--success)'};margin-top:0.2rem;">${lowCount} Items</div>
+          <div style="font-size:0.7rem;color:var(--text-muted);font-weight:600;">${lowCount > 0 ? 'Reorder review recommended' : 'All stock levels healthy'}</div>
         </div>
       </div>
 
@@ -2007,45 +2016,36 @@ function renderBOQReport(container, filteredItems) {
             <th>Site</th>
             <th>Category</th>
             <th>Stock Qty</th>
-            <th>Standard Rate</th>
-            <th>Subsidized Rate</th>
-            <th>Standard Total</th>
-            <th>Subsidized Total</th>
-            <th>Net Savings</th>
+            <th>Unit Rate</th>
+            <th>Total Value</th>
           </tr>
         </thead>
         <tbody>
           ${filteredItems.map((item, idx) => {
             const proj = state.projects.find(p => p.id === item.projectId);
-            const itemStdVal = item.quantity * item.standardPrice;
-            const itemSubVal = item.quantity * item.subsidizedPrice;
-            const itemSavings = itemStdVal - itemSubVal;
+            const rate = getItemRate(item);
+            const itemVal = (Number(item.quantity) || 0) * rate;
 
             return `
               <tr>
                 <td>${idx + 1}</td>
                 <td>
                   <div style="font-weight:600;">${item.name}</div>
-                  <div style="font-size:0.685rem;color:var(--text-muted);">${item.sku} • ${item.subsidyScheme || 'Builder Scheme'}</div>
+                  <div style="font-size:0.685rem;color:var(--text-muted);">SKU: ${item.sku || 'N/A'}</div>
                 </td>
                 <td>${proj?.code || item.projectId}</td>
                 <td>${item.category}</td>
                 <td style="font-weight:700;">${formatQty(item.quantity)} ${item.unit}</td>
-                <td>${formatCurrency(item.standardPrice)}</td>
-                <td style="font-weight:700;">${formatCurrency(item.subsidizedPrice)}</td>
-                <td>${formatCurrency(itemStdVal)}</td>
-                <td style="font-weight:700;">${formatCurrency(itemSubVal)}</td>
-                <td style="font-weight:700;color:var(--success);">${formatCurrency(itemSavings)}</td>
+                <td>${formatCurrency(rate)}</td>
+                <td style="font-weight:700;">${formatCurrency(itemVal)}</td>
               </tr>
             `;
           }).join('')}
         </tbody>
         <tfoot>
           <tr style="background:var(--bg-subtle);font-weight:800;font-size:0.85rem;">
-            <td colspan="7" style="text-align:right;padding:0.65rem 0.85rem;">GRAND TOTAL:</td>
-            <td>${formatCurrency(stdTotal)}</td>
-            <td>${formatCurrency(subTotal)}</td>
-            <td style="color:var(--success);">${formatCurrency(totalSavings)}</td>
+            <td colspan="6" style="text-align:right;padding:0.65rem 0.85rem;">GRAND TOTAL:</td>
+            <td>${formatCurrency(totalValuation)}</td>
           </tr>
         </tfoot>
       </table>
@@ -2079,7 +2079,7 @@ function renderBOQReport(container, filteredItems) {
 
 async function quickAdjustStock(itemId, delta) {
   try {
-    const res = await fetch(`/api/inventory/${itemId}/quick-adjust`, {
+    const res = await apiFetch(`/api/inventory/${itemId}/quick-adjust`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2103,7 +2103,7 @@ async function quickAdjustStock(itemId, delta) {
 
 async function quickAdjustStaff(projectId, delta) {
   try {
-    const res = await fetch(`/api/projects/${projectId}/quick-staff`, {
+    const res = await apiFetch(`/api/projects/${projectId}/quick-staff`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ delta })
@@ -2145,29 +2145,22 @@ function renderPresetCatalog() {
   }
 
   container.innerHTML = presets.map(p => {
-    const savings = p.defaultStandardPrice - p.defaultSubsidizedPrice;
-    const pct = p.defaultStandardPrice > 0 ? ((savings / p.defaultStandardPrice) * 100).toFixed(0) : 0;
+    const rate = getPresetRate(p);
 
     return `
       <div class="preset-item-card">
         <div>
           <div style="display:flex;justify-content:space-between;align-items:flex-start;">
             <span class="badge badge-neutral">${p.category}</span>
-            <span class="badge badge-success" style="font-size:0.685rem;">${pct}% Subsidy</span>
+            ${p.popular ? `<span class="badge badge-warning" style="font-size:0.65rem;">★ Common</span>` : ''}
           </div>
           <h4 style="font-size:0.875rem;font-weight:700;margin:0.35rem 0 0.15rem 0;">${p.name}</h4>
           <p style="font-size:0.725rem;color:var(--text-muted);">${p.description || ''}</p>
         </div>
 
-        <div style="margin:0.5rem 0;padding:0.4rem 0.55rem;background:var(--bg-subtle);border-radius:var(--radius-sm);display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <div style="font-size:0.675rem;color:var(--text-muted);">Standard:</div>
-            <div style="font-size:0.75rem;text-decoration:line-through;color:var(--text-muted);">${formatCurrency(p.defaultStandardPrice)}</div>
-          </div>
-          <div style="text-align:right;">
-            <div style="font-size:0.675rem;color:var(--text-main);font-weight:600;">Subsidized Rate:</div>
-            <div style="font-size:0.9rem;font-weight:800;">${formatCurrency(p.defaultSubsidizedPrice)} / ${p.unit}</div>
-          </div>
+        <div style="margin:0.5rem 0;padding:0.45rem 0.6rem;background:var(--bg-subtle);border-radius:var(--radius-sm);display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:0.7rem;color:var(--text-muted);font-weight:600;">Est. Unit Rate:</div>
+          <div style="font-size:0.9rem;font-weight:800;color:var(--primary);">${formatCurrency(rate)} / ${p.unit}</div>
         </div>
 
         <div style="display:flex;gap:0.35rem;align-items:center;">
@@ -2194,7 +2187,7 @@ async function addPresetToProject(presetId) {
   const qty = qtyInput ? Number(qtyInput.value) : 10;
 
   try {
-    const res = await fetch('/api/inventory/quick-add-preset', {
+    const res = await apiFetch('/api/inventory/quick-add-preset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2308,7 +2301,7 @@ async function submitTransferForm(e) {
   }
 
   try {
-    const res = await fetch('/api/transactions/transfer', {
+    const res = await apiFetch('/api/transactions/transfer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2387,7 +2380,7 @@ async function submitInwardForm(e) {
   }
 
   try {
-    const res = await fetch('/api/transactions/inward', {
+    const res = await apiFetch('/api/transactions/inward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2448,7 +2441,7 @@ async function submitOutwardForm(e) {
   }
 
   try {
-    const res = await fetch('/api/transactions/outward', {
+    const res = await apiFetch('/api/transactions/outward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -2476,32 +2469,24 @@ async function submitOutwardForm(e) {
 
 // Price Calculation Listeners
 function setupPriceCalcListeners() {
-  const stdInput = document.getElementById('item-std-price');
-  const subInput = document.getElementById('item-sub-price');
+  const rateInput = document.getElementById('item-unit-rate');
   const qtyInput = document.getElementById('item-quantity');
 
   function recalculate() {
-    const std = Number(stdInput?.value) || 0;
-    const sub = Number(subInput?.value) || 0;
+    const rate = Number(rateInput?.value) || 0;
     const qty = Number(qtyInput?.value) || 0;
-
-    const stdTotal = std * qty;
-    const subTotal = sub * qty;
-    const savings = stdTotal - subTotal;
-    const pct = std > 0 ? (((std - sub) / std) * 100).toFixed(1) : 0;
-
-    const previewStd = document.getElementById('calc-preview-std');
-    const previewSub = document.getElementById('calc-preview-sub');
-    const previewSav = document.getElementById('calc-preview-sav');
-
-    if (previewStd) previewStd.textContent = formatCurrency(stdTotal);
-    if (previewSub) previewSub.textContent = formatCurrency(subTotal);
-    if (previewSav) previewSav.textContent = `${formatCurrency(savings)} (${pct}%)`;
+    const previewTotal = document.getElementById('calc-preview-total');
+    if (previewTotal) previewTotal.textContent = formatCurrency(rate * qty);
   }
 
-  if (stdInput) stdInput.addEventListener('input', recalculate);
-  if (subInput) subInput.addEventListener('input', recalculate);
-  if (qtyInput) qtyInput.addEventListener('input', recalculate);
+  if (rateInput && !rateInput.dataset.bound) {
+    rateInput.dataset.bound = '1';
+    rateInput.addEventListener('input', recalculate);
+  }
+  if (qtyInput && !qtyInput.dataset.bound) {
+    qtyInput.dataset.bound = '1';
+    qtyInput.addEventListener('input', recalculate);
+  }
 }
 
 async function submitItemForm(e) {
@@ -2517,10 +2502,7 @@ async function submitItemForm(e) {
     unit: document.getElementById('item-unit').value,
     quantity: Number(document.getElementById('item-quantity').value) || 0,
     minStockAlert: Number(document.getElementById('item-min-alert').value) || 10,
-    standardPrice: Number(document.getElementById('item-std-price').value) || 0,
-    subsidizedPrice: Number(document.getElementById('item-sub-price').value) || 0,
-    subsidyScheme: document.getElementById('item-subsidy-scheme').value.trim(),
-    subsidyStatus: document.getElementById('item-subsidy-status').value,
+    unitRate: Number(document.getElementById('item-unit-rate').value) || 0,
     deliveryETA: document.getElementById('item-delivery-eta').value.trim() || 'In Stock',
     supplier: document.getElementById('item-supplier').value.trim(),
     supplierContact: document.getElementById('item-supplier-contact').value.trim(),
@@ -2532,7 +2514,7 @@ async function submitItemForm(e) {
     const url = editId ? `/api/inventory/${editId}` : '/api/inventory';
     const method = editId ? 'PUT' : 'POST';
 
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(itemData)
@@ -2562,6 +2544,7 @@ function editItemModal(itemId) {
   const form = document.getElementById('form-add-item');
   form.dataset.editId = item.id;
 
+  const rate = getItemRate(item);
   document.getElementById('modal-item-title').innerHTML = `✏️ Edit Material: ${item.name}`;
   document.getElementById('item-project').value = item.projectId;
   document.getElementById('item-name').value = item.name;
@@ -2570,15 +2553,15 @@ function editItemModal(itemId) {
   document.getElementById('item-unit').value = item.unit;
   document.getElementById('item-quantity').value = item.quantity;
   document.getElementById('item-min-alert').value = item.minStockAlert;
-  document.getElementById('item-std-price').value = item.standardPrice;
-  document.getElementById('item-sub-price').value = item.subsidizedPrice;
-  document.getElementById('item-subsidy-scheme').value = item.subsidyScheme || '';
-  document.getElementById('item-subsidy-status').value = item.subsidyStatus || 'Approved';
+  document.getElementById('item-unit-rate').value = rate;
   document.getElementById('item-delivery-eta').value = item.deliveryETA || 'In Stock';
   document.getElementById('item-supplier').value = item.supplier || '';
   document.getElementById('item-supplier-contact').value = item.supplierContact || '';
   document.getElementById('item-location').value = item.locationInSite || '';
   document.getElementById('item-notes').value = item.notes || '';
+
+  const previewTotal = document.getElementById('calc-preview-total');
+  if (previewTotal) previewTotal.textContent = formatCurrency((Number(item.quantity) || 0) * rate);
 
   openModal('modal-add-item');
 }
@@ -2588,8 +2571,11 @@ async function deleteItem(itemId) {
   if (!confirm(`Are you sure you want to delete ${item ? item.name : 'this item'}?`)) return;
 
   try {
-    const res = await fetch(`/api/inventory/${itemId}`, { method: 'DELETE' });
-    if (!res.ok) throw new Error('Failed to delete item');
+    const res = await apiFetch(`/api/inventory/${itemId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to delete item');
+    }
 
     showToast('Material deleted from inventory', 'info');
     await loadData();
@@ -2628,7 +2614,7 @@ async function submitProjectForm(e) {
     const url = editId ? `/api/projects/${editId}` : '/api/projects';
     const method = editId ? 'PUT' : 'POST';
 
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(projectData)
@@ -2679,9 +2665,27 @@ function editProjectModal(projectId) {
   openModal('modal-add-project');
 }
 
-// Export & Backup
-function exportCSV(type = 'inventory') {
-  window.open(`/api/export/csv?type=${type}`, '_blank');
+// Export & Backup (Authenticated Blob Download)
+async function exportCSV(type = 'inventory') {
+  try {
+    const res = await apiFetch(`/api/export/csv?type=${encodeURIComponent(type)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to export CSV');
+    }
+    const blob = await res.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = `amitus_${type}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(downloadUrl);
+    showToast(`Exported ${type} CSV`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 // Modal Helpers
@@ -3287,7 +3291,7 @@ async function submitEmployeeForm(e) {
   try {
     const url = id ? `/api/employees/${id}` : '/api/employees';
     const method = id ? 'PUT' : 'POST';
-    const res = await fetch(url, {
+    const res = await apiFetch(url, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -3312,7 +3316,7 @@ async function deleteEmployee(empId) {
   if (!confirm(`Are you sure you want to remove ${name} from the staff roster?`)) return;
 
   try {
-    const res = await fetch(`/api/employees/${empId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/employees/${empId}`, { method: 'DELETE' });
     const result = await res.json();
     if (result.success) {
       showToast(`${name} removed`, 'info');
@@ -3438,7 +3442,7 @@ async function submitPayrollForm(e) {
   };
 
   try {
-    const res = await fetch('/api/payroll', {
+    const res = await apiFetch('/api/payroll', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -3460,7 +3464,7 @@ async function submitPayrollForm(e) {
 async function deleteSalaryPayment(payId) {
   if (!confirm('Are you sure you want to delete this payment record? This will adjust financial balances.')) return;
   try {
-    const res = await fetch(`/api/payroll/${payId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/payroll/${payId}`, { method: 'DELETE' });
     const result = await res.json();
     if (result.success) {
       showToast('Payment record deleted', 'info');
@@ -3582,7 +3586,7 @@ async function openWhatsAppReportModal(targetDate = null) {
 
   try {
     const url = targetDate ? `/api/daily-report?date=${targetDate}` : '/api/daily-report';
-    const res = await fetch(url);
+    const res = await apiFetch(url);
     const data = await res.json();
     if (data.success && data.report) {
       currentWhatsAppReport = data.report;
@@ -4839,7 +4843,7 @@ async function saveHaziraMusterRoll() {
   });
 
   try {
-    const res = await fetch('/api/attendance', {
+    const res = await apiFetch('/api/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date, records })
@@ -5037,7 +5041,7 @@ async function submitBookFlat(e) {
   const bookingDate = document.getElementById('book-date').value || new Date().toISOString().slice(0, 10);
 
   try {
-    const res = await fetch(`/api/flats/${flatId}/book`, {
+    const res = await apiFetch(`/api/flats/${flatId}/book`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ buyerName, buyerPhone, buyerEmail, agreedPrice, advancePaid, bookingDate })
@@ -5150,7 +5154,7 @@ async function markMilestonePaid(flatId, milestoneId) {
   if (ref === null) return;
 
   try {
-    const res = await fetch(`/api/flats/${flatId}/milestone`, {
+    const res = await apiFetch(`/api/flats/${flatId}/milestone`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ milestoneId, status: 'paid', paidDate: new Date().toISOString().slice(0, 10), ref })
@@ -5364,7 +5368,7 @@ async function submitAddSupplier(e) {
   const address = document.getElementById('sup-address').value.trim();
 
   try {
-    const res = await fetch('/api/suppliers', {
+    const res = await apiFetch('/api/suppliers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, category, contactPerson, phone, gstin, address })
@@ -5392,7 +5396,7 @@ async function submitAddVendorBill(e) {
   const paymentRef = document.getElementById('bill-pay-ref').value.trim();
 
   try {
-    const res = await fetch('/api/vendor-bills', {
+    const res = await apiFetch('/api/vendor-bills', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ supplierId, projectId, invoiceNumber, billDate, dueDate, itemsDescription, totalAmount, paidAmount, paymentMode, paymentRef })
@@ -5438,7 +5442,7 @@ async function submitPayVendorBill(e) {
   const ref = document.getElementById('pay-bill-ref').value.trim();
 
   try {
-    const res = await fetch(`/api/vendor-bills/${billId}/pay`, {
+    const res = await apiFetch(`/api/vendor-bills/${billId}/pay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, date, mode, ref })
@@ -5526,7 +5530,7 @@ async function submitAddSitePhoto(e) {
   const showcaseOnHome = document.getElementById('photo-showcase-home').checked;
 
   try {
-    const res = await fetch('/api/site-photos', {
+    const res = await apiFetch('/api/site-photos', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ projectId, phase, title, date, imageUrl, caption, showcaseOnHome })
@@ -5543,7 +5547,7 @@ async function submitAddSitePhoto(e) {
 async function deleteSitePhoto(photoId) {
   if (!confirm('Are you sure you want to remove this photo?')) return;
   try {
-    const res = await fetch(`/api/site-photos/${photoId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/site-photos/${photoId}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('Failed to delete photo');
     showToast('Photo removed', 'info');
     loadData();
@@ -5618,8 +5622,137 @@ function toggleLanguage() {
   state.lang = state.lang === 'bn' ? 'en' : 'bn';
   localStorage.setItem('amitus_lang', state.lang);
   applyTranslations();
+  renderDynamicNavBar();
   renderActiveTab();
   showToast(state.lang === 'bn' ? 'বাংলা ভাষা চালু করা হয়েছে' : 'Switched to English', 'info');
+}
+
+function getDynamicNavItems() {
+  const dict = i18n[state.lang] || i18n.en;
+  const todayDate = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
+  const presentToday = (state.attendance || []).filter(a => a.date === todayDate && a.status === 'present').length;
+  const lowStockCount = (state.inventory || []).filter(i => Number(i.quantity) <= Number(i.minStockAlert)).length;
+
+  const items = [
+    { id: 'home', label: dict.homeShowcase, group: 'Core' },
+    { id: 'dashboard', label: dict.invWorkforce, group: 'Core' },
+    { id: 'projects', label: dict.sitesStaffing, counter: (state.projects || []).length, group: 'Core' }
+  ];
+
+  if (state.selectedProjectId && state.selectedProjectId !== 'all') {
+    const activeProj = (state.projects || []).find(p => p.id === state.selectedProjectId);
+    if (activeProj) {
+      items.push({
+        id: 'site-detail',
+        label: `📍 ${activeProj.code} ${state.lang === 'bn' ? 'কমান্ড সেন্টার' : 'Site Hub'}`,
+        isSiteContext: true,
+        group: 'Core'
+      });
+    }
+  }
+
+  items.push(
+    { id: 'inventory', label: dict.invMaster, counter: (state.inventory || []).length, alertCount: lowStockCount, group: 'Materials' },
+    { id: 'shortcuts', label: dict.opsMultiPad, group: 'Materials' },
+    { id: 'transactions', label: dict.deliveryLog, group: 'Materials' },
+    { id: 'civil-estimator', label: dict.civilEstimator, group: 'Engineering' },
+    { id: 'site-photos', label: dict.siteProgress, group: 'Engineering' },
+    { id: 'daily-hazira', label: dict.dailyHazira, counter: presentToday, group: 'Workforce' },
+    { id: 'boq', label: dict.boqStatement, directorOnly: true, group: 'Commercial' },
+    { id: 'workforce-payroll', label: dict.workersPayroll, counter: (state.employees || []).length, directorOnly: true, group: 'Workforce' },
+    { id: 'flat-booking', label: dict.flatBooking, counter: (state.flats || []).length, directorOnly: true, group: 'Commercial' },
+    { id: 'supplier-khata', label: dict.supplierKhata, counter: (state.suppliers || []).length, directorOnly: true, group: 'Commercial' }
+  );
+
+  const role = state.auth ? state.auth.role : null;
+  return items.filter(item => !(role === 'supervisor' && item.directorOnly));
+}
+
+function renderDynamicNavBar() {
+  const navTabs = document.getElementById('main-nav-tabs');
+  const navWrapper = document.getElementById('main-nav-wrapper');
+  const quickDropdown = document.getElementById('nav-quick-dropdown');
+  if (!navTabs || !navWrapper) return;
+
+  const isAuth = !!(state.auth && state.auth.isAuthenticated);
+  if (!isAuth) {
+    navWrapper.style.display = 'none';
+    navTabs.innerHTML = '';
+    return;
+  }
+
+  navWrapper.style.display = 'flex';
+  const items = getDynamicNavItems();
+
+  navTabs.innerHTML = items.map(item => {
+    const isActive = state.activeTab === item.id;
+    const counterHtml = item.counter !== undefined ? `<span class="tab-counter">${item.counter}</span>` : '';
+    const alertHtml = item.alertCount > 0 ? `<span class="tab-alert-pill" title="${item.alertCount} Low Stock">${item.alertCount}!</span>` : '';
+    const closeHtml = item.isSiteContext ? `<span class="nav-site-close" onmousedown="event.stopPropagation()" onclick="closeSiteDetailTab(event)" title="${state.lang === 'bn' ? 'সব সাইটে ফিরুন' : 'Back to All Sites'}">✕</span>` : '';
+    const classes = `nav-tab-btn${isActive ? ' active' : ''}${item.isSiteContext ? ' site-context-tab' : ''}`;
+    return `<button type="button" class="${classes}" data-tab="${item.id}" onclick="switchTab('${item.id}')">${item.label} ${counterHtml} ${alertHtml} ${closeHtml}</button>`;
+  }).join('');
+
+  const quickMenuBtn = document.getElementById('nav-quick-menu-btn');
+  if (quickMenuBtn) {
+    quickMenuBtn.textContent = state.lang === 'bn' ? '☰ সব ট্যাব' : '☰ All Tabs';
+  }
+
+  if (quickDropdown) {
+    const groups = {};
+    items.forEach(item => {
+      if (!groups[item.group]) groups[item.group] = [];
+      groups[item.group].push(item);
+    });
+    quickDropdown.innerHTML = Object.entries(groups).map(([groupName, groupItems]) => `
+      <div class="nav-quick-group-title">${groupName}</div>
+      ${groupItems.map(item => `
+        <button type="button" class="nav-quick-item${state.activeTab === item.id ? ' active' : ''}" onclick="switchTab('${item.id}')">
+          <span>${item.label}</span>
+          ${item.counter !== undefined ? `<span class="tab-counter">${item.counter}</span>` : ''}
+        </button>
+      `).join('')}
+    `).join('');
+  }
+
+  // Only scroll active tab into view when clipped outside container bounds
+  setTimeout(() => {
+    const activeBtn = navTabs.querySelector('.nav-tab-btn.active');
+    if (activeBtn) {
+      const viewLeft = navTabs.scrollLeft;
+      const viewRight = viewLeft + navTabs.clientWidth;
+      const btnLeft = activeBtn.offsetLeft;
+      const btnRight = btnLeft + activeBtn.offsetWidth;
+      if (btnLeft < viewLeft + 8 || btnRight > viewRight - 8) {
+        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+    }
+    updateNavScrollButtons();
+  }, 20);
+}
+
+function scrollNavTabs(delta) {
+  const navTabs = document.getElementById('main-nav-tabs');
+  if (navTabs) {
+    navTabs.scrollBy({ left: delta, behavior: 'smooth' });
+  }
+}
+
+function updateNavScrollButtons() {
+  const navTabs = document.getElementById('main-nav-tabs');
+  const leftBtn = document.getElementById('nav-scroll-left');
+  const rightBtn = document.getElementById('nav-scroll-right');
+  if (!navTabs || !leftBtn || !rightBtn) return;
+
+  const hasOverflow = navTabs.scrollWidth > navTabs.clientWidth + 6;
+  leftBtn.style.display = hasOverflow && navTabs.scrollLeft > 8 ? 'inline-flex' : 'none';
+  rightBtn.style.display = hasOverflow && (navTabs.scrollLeft + navTabs.clientWidth < navTabs.scrollWidth - 8) ? 'inline-flex' : 'none';
+}
+
+function toggleQuickNavMenu(e) {
+  if (e) e.stopPropagation();
+  const dd = document.getElementById('nav-quick-dropdown');
+  if (dd) dd.classList.toggle('open');
 }
 
 function applyTranslations() {
@@ -5632,31 +5765,6 @@ function applyTranslations() {
 
   const changeCredBtn = document.getElementById('header-change-cred-btn');
   if (changeCredBtn) changeCredBtn.textContent = dict.changePassword;
-
-  const tabMap = {
-    'home': dict.homeShowcase,
-    'dashboard': dict.invWorkforce,
-    'projects': dict.sitesStaffing,
-    'inventory': dict.invMaster,
-    'shortcuts': dict.opsMultiPad,
-    'transactions': dict.deliveryLog,
-    'boq': dict.boqStatement,
-    'workforce-payroll': dict.workersPayroll,
-    'civil-estimator': dict.civilEstimator,
-    'daily-hazira': dict.dailyHazira,
-    'flat-booking': dict.flatBooking,
-    'supplier-khata': dict.supplierKhata,
-    'site-photos': dict.siteProgress
-  };
-
-  document.querySelectorAll('.nav-tab-btn').forEach(btn => {
-    const tabKey = btn.dataset.tab;
-    if (tabMap[tabKey]) {
-      const counter = btn.querySelector('.tab-counter');
-      const counterHtml = counter ? counter.outerHTML : '';
-      btn.innerHTML = `${tabMap[tabKey]} ${counterHtml}`;
-    }
-  });
 
   const roleLabel = document.getElementById('header-user-role-label');
   if (roleLabel && state.auth) {
@@ -5674,7 +5782,6 @@ function applyTranslations() {
 function updateAuthHeaderUi() {
   const loginBtn = document.getElementById('header-login-btn');
   const userBadge = document.getElementById('header-user-badge');
-  const navTabs = document.getElementById('main-nav-tabs');
   const opsActions = document.getElementById('header-ops-actions');
   const siteSelector = document.getElementById('header-site-selector');
 
@@ -5695,79 +5802,71 @@ function updateAuthHeaderUi() {
         changeCredBtn.style.display = (role === 'director') ? 'inline-flex' : 'none';
       }
     }
-    if (navTabs) navTabs.style.display = 'flex';
     if (opsActions) opsActions.style.display = 'inline-flex';
     if (siteSelector) siteSelector.style.display = 'flex';
-
-    // Apply tab permissions based on role
-    document.querySelectorAll('.nav-tab-btn').forEach(btn => {
-      const tab = btn.dataset.tab;
-      if (role === 'supervisor') {
-        if (['flat-booking', 'supplier-khata', 'boq', 'workforce-payroll'].includes(tab)) {
-          btn.style.display = 'none';
-        } else {
-          btn.style.display = 'inline-flex';
-        }
-      } else {
-        btn.style.display = 'inline-flex';
-      }
-    });
   } else {
     if (loginBtn) loginBtn.style.display = 'inline-flex';
     if (userBadge) userBadge.style.display = 'none';
-    if (navTabs) navTabs.style.display = 'none';
     if (opsActions) opsActions.style.display = 'none';
     if (siteSelector) siteSelector.style.display = 'none';
   }
+
   applyTranslations();
+  renderDynamicNavBar();
 }
 
-function openDirectorLoginModal() {
-  const passInput = document.getElementById('login-password');
-  if (passInput) passInput.value = '';
-  openModal('modal-director-login');
-  setTimeout(() => {
-    if (passInput) passInput.focus();
-  }, 200);
-}
-
-function selectLoginRole(role) {
-  const userInput = document.getElementById('login-username');
-  const passInput = document.getElementById('login-password');
-  if (role === 'director') {
-    if (userInput) userInput.value = 'amitus';
-    if (passInput) passInput.value = '77877';
-    showToast('Auto-filled Director PIN (77877)', 'info');
-  } else if (role === 'supervisor') {
-    if (userInput) userInput.value = 'supervisor';
-    if (passInput) passInput.value = '1234';
-    showToast('Auto-filled Site Supervisor PIN (1234)', 'info');
-  }
-  if (passInput) passInput.focus();
-}
-
-function toggleLoginPasswordVisibility() {
-  const passInput = document.getElementById('login-password');
-  if (!passInput) return;
-  passInput.type = passInput.type === 'password' ? 'text' : 'password';
-}
-
-function triggerGoogleSignInPrompt() {
+function initGoogleSignInButton() {
   const clientId = state.settings?.auth?.googleClientId;
-  const configuredEmail = state.settings?.auth?.googleEmail || 'amitusinfra2014@gmail.com';
+  const gsiContainer = document.getElementById('google-gsi-btn-container');
+  const fallbackBtn = document.getElementById('google-fallback-btn');
+  if (!gsiContainer || !fallbackBtn) return;
 
-  const wantsDemo = confirm(`Google Sign-In Authentication:\n\nTo configure Google Identity, enter your Google Cloud OAuth Client ID in Director Settings (🔑 Change PIN / Pass).\n\nAuthorized Director Email: ${configuredEmail}\n\nWould you like to sign in as Director using verified Google account (${configuredEmail}) right now?`);
-  if (wantsDemo) {
-    testGoogleLogin(configuredEmail);
+  if (!clientId) {
+    gsiContainer.style.display = 'none';
+    fallbackBtn.style.display = 'inline-flex';
+    return;
+  }
+
+  const renderGsi = () => {
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleGoogleCredentialResponse
+      });
+      gsiContainer.innerHTML = '';
+      window.google.accounts.id.renderButton(gsiContainer, {
+        theme: state.theme === 'dark' ? 'filled_black' : 'outline',
+        size: 'large',
+        width: 340
+      });
+      gsiContainer.style.display = 'flex';
+      fallbackBtn.style.display = 'none';
+    }
+  };
+
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    renderGsi();
+  } else if (!document.getElementById('google-gsi-script')) {
+    const script = document.createElement('script');
+    script.id = 'google-gsi-script';
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = renderGsi;
+    document.head.appendChild(script);
   }
 }
 
-async function testGoogleLogin(email) {
+async function handleGoogleCredentialResponse(response) {
+  if (!response || !response.credential) {
+    showToast('Google Sign-In did not return a credential', 'error');
+    return;
+  }
   try {
     const res = await fetch('/api/auth/google', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
+      body: JSON.stringify({ credential: response.credential })
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Google login failed');
@@ -5793,6 +5892,73 @@ async function testGoogleLogin(email) {
   } catch (err) {
     showToast(err.message, 'error');
   }
+}
+
+function openDirectorLoginModal() {
+  const passInput = document.getElementById('login-password');
+  if (passInput) passInput.value = '';
+  initGoogleSignInButton();
+  openModal('modal-director-login');
+  setTimeout(() => {
+    if (passInput) passInput.focus();
+  }, 200);
+}
+
+function selectLoginRole(role) {
+  const userInput = document.getElementById('login-username');
+  const passInput = document.getElementById('login-password');
+  const dirPill = document.getElementById('role-pill-director');
+  const supPill = document.getElementById('role-pill-supervisor');
+
+  if (role === 'director') {
+    if (userInput) userInput.value = 'amitus';
+    if (dirPill) dirPill.classList.add('btn-primary');
+    if (supPill) supPill.classList.remove('btn-primary');
+  } else if (role === 'supervisor') {
+    if (userInput) userInput.value = 'supervisor';
+    if (supPill) supPill.classList.add('btn-primary');
+    if (dirPill) dirPill.classList.remove('btn-primary');
+  }
+  if (passInput) {
+    passInput.value = '';
+    passInput.focus();
+  }
+}
+
+function toggleLoginPasswordVisibility() {
+  const passInput = document.getElementById('login-password');
+  if (!passInput) return;
+  passInput.type = passInput.type === 'password' ? 'text' : 'password';
+}
+
+function triggerGoogleSignInPrompt() {
+  const clientId = state.settings?.auth?.googleClientId;
+  if (!clientId) {
+    showToast('To enable Google Sign-In, log in as Director, open 🔑 Change PIN / Pass, and add your Google OAuth Client ID.', 'info');
+    return;
+  }
+  initGoogleSignInButton();
+}
+
+function openChangeCredentialsModal() {
+  const auth = state.settings?.auth || {};
+  const modeEl = document.getElementById('cred-mode');
+  const userEl = document.getElementById('cred-username');
+  const passEl = document.getElementById('cred-password');
+  const pinEl = document.getElementById('cred-pin');
+  const supPinEl = document.getElementById('cred-supervisor-pin');
+  const emailEl = document.getElementById('cred-google-email');
+  const clientIdEl = document.getElementById('cred-google-client-id');
+
+  if (modeEl && auth.mode) modeEl.value = auth.mode;
+  if (userEl) userEl.value = auth.username || 'amitus';
+  if (passEl) passEl.value = '';
+  if (pinEl) pinEl.value = '';
+  if (supPinEl) supPinEl.value = '';
+  if (emailEl) emailEl.value = auth.googleEmail || 'amitusinfra2014@gmail.com';
+  if (clientIdEl) clientIdEl.value = auth.googleClientId || '';
+
+  openModal('modal-change-credentials');
 }
 
 async function submitDirectorLogin(e) {
@@ -5863,6 +6029,7 @@ async function directorLogout() {
   state.auth.token = null;
   state.auth.user = null;
   state.auth.role = null;
+  state.selectedProjectId = 'all';
   localStorage.removeItem('amitus_auth_token');
   localStorage.removeItem('amitus_auth_user');
   localStorage.removeItem('amitus_auth_role');
@@ -5885,14 +6052,18 @@ async function submitChangeCredentials(e) {
   const googleClientId = document.getElementById('cred-google-client-id')?.value.trim();
   const mode = document.getElementById('cred-mode')?.value;
 
+  const payload = { username, googleEmail, googleClientId, mode };
+  if (password) payload.password = password;
+  if (pin) payload.pin = pin;
+  if (supervisorPin) payload.supervisorPin = supervisorPin;
+
   try {
-    const res = await fetch('/api/auth/update-credentials', {
+    const res = await apiFetch('/api/auth/update-credentials', {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + (state.auth?.token || '')
+        'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ username, password, pin, supervisorPin, googleEmail, googleClientId, mode })
+      body: JSON.stringify(payload)
     });
 
     const data = await res.json();
@@ -5900,6 +6071,7 @@ async function submitChangeCredentials(e) {
 
     closeModal('modal-change-credentials');
     showToast(data.message || 'Credentials and PINs updated successfully!', 'success');
+    await loadData();
   } catch (err) {
     showToast(err.message, 'error');
   }
