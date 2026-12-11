@@ -460,7 +460,7 @@ function switchTab(tab) {
     showToast('🔒 Staff accounts can only mark own attendance and upload site progress photos', 'warning');
     return;
   }
-  if (state.auth?.role === 'supervisor' && ['flat-booking', 'supplier-khata', 'boq', 'workforce-payroll', 'cash-flow'].includes(tab)) {
+  if (state.auth?.role === 'supervisor' && ['flat-booking', 'supplier-khata', 'workforce-payroll', 'cash-flow'].includes(tab)) {
     showToast('🔒 This tab requires Owner / Director access', 'warning');
     return;
   }
@@ -528,9 +528,6 @@ function renderActiveTab() {
       break;
     case 'cash-flow':
       renderCashFlowAndExpenses(container);
-      break;
-    case 'boq':
-      renderBOQReport(container, filteredItems);
       break;
     case 'workforce-payroll':
       renderWorkforcePayroll(container);
@@ -1106,9 +1103,6 @@ function renderSiteDetail(container) {
           <button class="btn btn-sm" onclick="switchTab('stock-register')">
             📒 Site Opening/Closing
           </button>
-          <button class="btn btn-sm" onclick="printSiteBOQ('${project.id}')">
-            🖨️ Print BOQ
-          </button>
           <button class="btn btn-sm" onclick="editProjectModal('${project.id}')">
             ✏️ Edit Site
           </button>
@@ -1584,12 +1578,6 @@ function openTransferModalForProject(projectId) {
 
 function openOutwardModalForProject(projectId) {
   openOutwardModal();
-}
-
-function printSiteBOQ(projectId) {
-  state.selectedProjectId = projectId;
-  switchTab('boq');
-  setTimeout(() => window.print(), 300);
 }
 
 // ----------------------------------------------------
@@ -2666,140 +2654,6 @@ async function deleteCashFlowEntry(cfId) {
     showToast(err.message, 'error');
   }
 }
-
-// 7. Bill of Quantities (BOQ) & Valuation Statement
-function renderBOQReport(container, filteredItems) {
-  const totalValuation = filteredItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
-  const categoriesCount = new Set(filteredItems.map(i => i.category)).size;
-  const lowCount = filteredItems.filter(i => i.quantity <= i.minStockAlert).length;
-
-  const currentProjName = state.selectedProjectId === 'all'
-    ? 'All Construction Sites Consolidated'
-    : (state.projects.find(p => p.id === state.selectedProjectId)?.name || 'Site Project');
-
-  container.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:0.5rem;" class="no-print">
-      <div>
-        <h2 style="font-size:1.15rem;font-weight:700;">Bill of Quantities (BOQ) & Valuation Statement</h2>
-        <p style="font-size:0.775rem;color:var(--text-muted);">
-          Official printable material stock and procurement valuation statement.
-        </p>
-      </div>
-      <div style="display:flex;gap:0.4rem;">
-        <button class="btn btn-primary btn-sm" onclick="window.print()">
-          🖨️ Print / Save PDF
-        </button>
-        <button class="btn btn-sm" onclick="exportCSV('inventory')">
-          Export Excel CSV
-        </button>
-      </div>
-    </div>
-
-    <div class="content-card" style="padding:1.5rem;">
-      <div style="border-bottom:1px solid var(--border);padding-bottom:1rem;margin-bottom:1.25rem;display:flex;justify-content:space-between;align-items:flex-start;">
-        <div>
-          <h1 style="font-size:1.35rem;font-weight:800;letter-spacing:-0.02em;">
-            ${state.settings.businessName || 'AMITUS INFRA'}
-          </h1>
-          <div style="font-size:0.8rem;color:var(--text-muted);margin-top:0.2rem;">
-            Official Materials Inventory & Valuation Statement
-          </div>
-          <div style="font-size:0.825rem;margin-top:0.35rem;">
-            <strong>Target Site:</strong> ${currentProjName}
-          </div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:0.75rem;color:var(--text-muted);">Statement Date:</div>
-          <div style="font-weight:700;font-size:0.85rem;">${formatDate(new Date())}</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-top:0.2rem;">Ref: BOQ-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}</div>
-        </div>
-      </div>
-
-      <!-- Financial Totals Block -->
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.85rem;margin-bottom:1.25rem;background:var(--bg-subtle);padding:0.85rem;border-radius:var(--radius-sm);border:1px solid var(--border);">
-        <div>
-          <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Total Stock Valuation</div>
-          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;color:var(--primary);">${formatCurrency(totalValuation)}</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);">At current site purchase rates</div>
-        </div>
-        <div>
-          <div style="font-size:0.7rem;color:var(--text-main);text-transform:uppercase;font-weight:700;">Materials & Categories</div>
-          <div style="font-size:1.25rem;font-weight:800;margin-top:0.2rem;">${filteredItems.length} Items</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);">Across ${categoriesCount} trade categories</div>
-        </div>
-        <div>
-          <div style="font-size:0.7rem;color:${lowCount > 0 ? 'var(--danger)' : 'var(--success)'};text-transform:uppercase;font-weight:700;">Low Stock Alerts</div>
-          <div style="font-size:1.25rem;font-weight:800;color:${lowCount > 0 ? 'var(--danger)' : 'var(--success)'};margin-top:0.2rem;">${lowCount} Items</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);font-weight:600;">${lowCount > 0 ? 'Reorder review recommended' : 'All stock levels healthy'}</div>
-        </div>
-      </div>
-
-      <!-- Table Details -->
-      <table class="data-table" style="margin-bottom:1.5rem;">
-        <thead>
-          <tr>
-            <th style="width:30px;">#</th>
-            <th>Material Description</th>
-            <th>Site</th>
-            <th>Category</th>
-            <th>Stock Qty</th>
-            <th>Unit Rate</th>
-            <th>Total Value</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${filteredItems.map((item, idx) => {
-            const proj = state.projects.find(p => p.id === item.projectId);
-            const rate = getItemRate(item);
-            const itemVal = (Number(item.quantity) || 0) * rate;
-
-            return `
-              <tr>
-                <td>${idx + 1}</td>
-                <td>
-                  <div style="font-weight:600;">${item.name}</div>
-                  <div style="font-size:0.685rem;color:var(--text-muted);">SKU: ${item.sku || 'N/A'}</div>
-                </td>
-                <td>${proj?.code || item.projectId}</td>
-                <td>${item.category}</td>
-                <td style="font-weight:700;">${formatQty(item.quantity)} ${item.unit}</td>
-                <td>${formatCurrency(rate)}</td>
-                <td style="font-weight:700;">${formatCurrency(itemVal)}</td>
-              </tr>
-            `;
-          }).join('')}
-        </tbody>
-        <tfoot>
-          <tr style="background:var(--bg-subtle);font-weight:800;font-size:0.85rem;">
-            <td colspan="6" style="text-align:right;padding:0.65rem 0.85rem;">GRAND TOTAL:</td>
-            <td>${formatCurrency(totalValuation)}</td>
-          </tr>
-        </tfoot>
-      </table>
-
-      <!-- Signatures Footer -->
-      <div style="display:flex;justify-content:space-between;margin-top:2.5rem;padding-top:1rem;border-top:1px dashed var(--border);">
-        <div style="text-align:center;width:180px;">
-          <div style="height:35px;"></div>
-          <div style="border-top:1px solid #000;font-size:0.75rem;font-weight:700;">Site Store Incharge</div>
-          <div style="font-size:0.675rem;color:var(--text-muted);">Verification</div>
-        </div>
-        <div style="text-align:center;width:180px;">
-          <div style="height:35px;"></div>
-          <div style="border-top:1px solid #000;font-size:0.75rem;font-weight:700;">Project Engineer</div>
-          <div style="font-size:0.675rem;color:var(--text-muted);">Certification</div>
-        </div>
-        <div style="text-align:center;width:180px;">
-          <div style="height:35px;"></div>
-          <div style="border-top:1px solid #000;font-size:0.75rem;font-weight:700;">Managing Director</div>
-          <div style="font-size:0.675rem;color:var(--text-muted);">Authorized Signatory</div>
-        </div>
-      </div>
-    </div>
-
-  `;
-}
-
 
 // ----------------------------------------------------
 // SHORTCUT API ACTIONS
@@ -7228,7 +7082,6 @@ const i18n = {
     stockRegister: '📒 Stock Register',
     opsMultiPad: '⚡ Operations & Multi-Pad',
     deliveryLog: '📋 Delivery Log',
-    boqStatement: '📑 BOQ Statement',
     cashFlow: '💸 Cash Flow & Expenses',
     workersPayroll: '👥 Workers & Payroll',
     civilEstimator: '📐 Civil Estimator',
@@ -7260,7 +7113,6 @@ const i18n = {
     stockRegister: '📒 ওপেনিং-ক্লোজিং স্টক',
     opsMultiPad: '⚡ মাল চালান ও হিসাব প্যাড',
     deliveryLog: '📋 ডেলিভারি খাতা',
-    boqStatement: '📑 কাজের প্রাক্কলন (BOQ)',
     cashFlow: '💸 ক্যাশ ফ্লো ও সাইট খরচ',
     workersPayroll: '👥 শ্রমিক ও মজুরি খাতা',
     civilEstimator: '📐 কংক্রিট ও নির্মাণ হিসাব',
@@ -7336,7 +7188,6 @@ function getDynamicNavItems() {
     { id: 'civil-estimator', label: dict.civilEstimator, group: 'Engineering' },
     { id: 'site-photos', label: dict.siteProgress, counter: (state.sitePhotos || []).length, group: 'Engineering' },
     { id: 'daily-hazira', label: dict.dailyHazira, counter: presentToday, group: 'Workforce' },
-    { id: 'boq', label: dict.boqStatement, directorOnly: true, group: 'Commercial' },
     { id: 'cash-flow', label: dict.cashFlow, directorOnly: true, group: 'Commercial' },
     { id: 'workforce-payroll', label: dict.workersPayroll, counter: (state.employees || []).length, directorOnly: true, group: 'Workforce' },
     { id: 'flat-booking', label: dict.flatBooking, counter: (state.flats || []).length, directorOnly: true, group: 'Commercial' },
