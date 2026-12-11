@@ -4333,89 +4333,247 @@ function sendWhatsAppMessage() {
 // 10. AMITUS INFRA OFFICIAL HOME SHOWCASE (FROM FB & 23-YEAR HERITAGE)
 // ====================================================
 function renderHomePage(container) {
-  const g4Proj = state.projects.find(p => p.id === 'proj_horizon') || state.projects[0];
-  const daminiProj = state.projects.find(p => p.id === 'proj_plaza') || state.projects[1];
-  const senoritaProj = state.projects.find(p => p.id === 'proj_villas') || state.projects[2];
+  const g4Proj = state.projects.find(p => p.id === 'proj_horizon') || state.projects[0] || { code: 'AG4-SHIB', name: 'Amitus G+4 Residency (12 Flats)', location: 'Shibnagar / Dhaleswar, Agartala', constructionPhase: 'RCC Framing', progressPct: 0 };
+  const daminiProj = state.projects.find(p => p.id === 'proj_plaza') || state.projects[1] || { code: 'ADR-ABHOY', name: 'Amitus Damini Residency', location: 'Abhoynagar, Agartala', constructionPhase: 'Finishing', progressPct: 0 };
+  const senoritaProj = state.projects.find(p => p.id === 'proj_villas') || state.projects[2] || { code: 'ASR-DHAL', name: 'Amitus Senorita Rise & Custom Homes', location: 'Dhaleswar, Agartala', constructionPhase: 'Brickwork & Finishing', progressPct: 0 };
+
+  const progressBarHtml = (pctVal, defaultBarPct) => {
+    const num = Number(pctVal) || 0;
+    const widthPct = num > 0 ? Math.min(100, num) : defaultBarPct;
+    return `
+      <div class="project-progress-track">
+        <div class="project-progress-fill" style="width:${widthPct}%;"></div>
+      </div>
+    `;
+  };
 
   container.innerHTML = `
-    <!-- 1. Hero Showcase Section -->
+    <!-- 1. Animated Architectural & Real Estate Hero Showcase -->
     <div class="home-hero">
-      <div class="home-hero-badge">
-        <span>🏗️ AMITUS INFRA • BUILDING DREAMS SINCE 2001</span>
-      </div>
-
-      <h1 class="home-hero-title">
-        We Create Your <span class="gold-text">Dream House</span> — Modern & Minimalist
-      </h1>
-
-      <p class="home-hero-sub">
-        Over <strong>23+ years</strong> of civil engineering and architectural excellence in Agartala, Tripura. We have proudly designed, constructed, and handed over <strong>300+ dream homes</strong>, premier G+4 multi-storey apartment complexes, and custom turnkey residences with laboratory-grade structural concrete and direct-contractor pricing.
-      </p>
-
-      <div class="home-hero-actions">
-        <a href="tel:09863177877" class="btn btn-primary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
-          📞 Call Director (098631 77877)
-        </a>
-        <a href="https://wa.me/919863177877?text=Hi%20Amitus%20Infra,%20I%20am%20interested%20in%20your%20construction%20and%20apartment%20projects" target="_blank" class="btn btn-secondary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
-          💬 WhatsApp Inquiry ↗
-        </a>
-      </div>
-
-      <div style="margin-top:1.75rem;padding-top:1.25rem;border-top:1px solid var(--border);display:flex;align-items:center;gap:1rem;flex-wrap:wrap;font-size:0.8rem;color:var(--text-muted);">
-        <div style="display:flex;align-items:center;gap:0.4rem;">
-          <span style="color:var(--primary);font-weight:800;">👤 Founder & Director:</span>
-          <strong style="color:var(--text-main);">Santanu Bhaumik</strong>
-        </div>
-        <div>•</div>
-        <div style="display:flex;align-items:center;gap:0.4rem;">
-          <span style="color:var(--primary);font-weight:800;">📍 Registered Office:</span>
-          <span>Water Supply Road, Shibnagar / Dhaleswar, Agartala</span>
-        </div>
-        <div>•</div>
+      <div class="home-hero-blueprint-bg"></div>
+      <div class="home-hero-grid">
         <div>
-          <a href="https://www.facebook.com/p/AMITUS-INFRA-100054490118222/" target="_blank" style="color:var(--primary);text-decoration:none;font-weight:700;display:inline-flex;align-items:center;gap:0.25rem;">
-            Official Facebook Page ↗
-          </a>
+          <div class="home-hero-badge">
+            <span class="infra-pulse-dot"></span>
+            <span>🏗️ AMITUS INFRA • REAL ESTATE &amp; CIVIL INFRA SINCE 2001</span>
+          </div>
+
+          <h1 class="home-hero-title">
+            We Build Iconic <span class="gold-text">Urban Homes</span> &amp; Modern Infrastructure
+          </h1>
+
+          <p class="home-hero-sub">
+            Over <strong>23+ years</strong> of civil engineering and architectural excellence across Agartala, Tripura. From RERA-registered G+4 residential towers to bespoke turnkey villas, we deliver seismic-safe RCC structures with transparent direct-developer pricing.
+          </p>
+
+          <div class="home-hero-actions">
+            <a href="tel:09863177877" class="btn btn-primary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
+              📞 Call Director (098631 77877)
+            </a>
+            <a href="https://wa.me/919863177877?text=Hi%20Amitus%20Infra,%20I%20am%20interested%20in%20your%20construction%20and%20apartment%20projects" target="_blank" class="btn btn-secondary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
+              💬 WhatsApp Inquiry ↗
+            </a>
+            <button type="button" class="btn btn-outline" onclick="document.getElementById('home-featured-developments')?.scrollIntoView({behavior:'smooth'})" style="padding:0.65rem 1.1rem;font-size:0.88rem;font-weight:700;">
+              🏢 Explore Projects ↓
+            </button>
+          </div>
+
+          <div class="home-hero-meta" style="margin-top:1.5rem;padding-top:1.1rem;border-top:1px solid var(--border);display:flex;align-items:center;gap:0.9rem;flex-wrap:wrap;font-size:0.8rem;color:var(--text-muted);">
+            <div style="display:flex;align-items:center;gap:0.4rem;">
+              <span style="color:var(--primary);font-weight:800;">👤 Founder &amp; Director:</span>
+              <strong style="color:var(--text-main);">Santanu Bhaumik</strong>
+            </div>
+            <div class="meta-dot">•</div>
+            <div style="display:flex;align-items:center;gap:0.4rem;">
+              <span style="color:var(--primary);font-weight:800;">📍 Registered Office:</span>
+              <span>Shibnagar / Dhaleswar, Agartala</span>
+            </div>
+            <div class="meta-dot">•</div>
+            <div>
+              <a href="https://www.facebook.com/p/AMITUS-INFRA-100054490118222/" target="_blank" style="color:var(--primary);text-decoration:none;font-weight:700;">
+                Facebook ↗
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Animated Architectural Skyline & Tower Crane Scene -->
+        <div class="hero-skyline-stage" aria-hidden="true">
+          <div class="skyline-hud-top">
+            <span>📐 STRUCTURAL BLUEPRINT • AGARTALA</span>
+            <span>● RERA VERIFIED</span>
+          </div>
+          <svg class="skyline-svg" viewBox="0 0 420 235" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="towerGradGold" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34"/>
+                <stop offset="100%" stop-color="#1e293b" stop-opacity="0.95"/>
+              </linearGradient>
+              <linearGradient id="towerGradSlate" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="#0f172a" stop-opacity="0.98"/>
+              </linearGradient>
+            </defs>
+
+            <!-- Horizon & Ground Slab -->
+            <line x1="12" y1="212" x2="408" y2="212" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1.5"/>
+            <line x1="28" y1="218" x2="392" y2="218" stroke="#64748b" stroke-opacity="0.35" stroke-width="1"/>
+
+            <!-- Floating Blueprint Sparks -->
+            <circle class="skyline-particle" cx="62" cy="58" r="2.2" fill="#fbbf24"/>
+            <circle class="skyline-particle" cx="355" cy="48" r="2.5" fill="#fbbf24" style="animation-delay:1.5s;"/>
+            <circle class="skyline-particle" cx="290" cy="34" r="1.8" fill="#38bdf8" style="animation-delay:2.6s;"/>
+
+            <!-- Left Wing Apartment Block -->
+            <g class="tower-rise tower-rise-d1">
+              <rect x="34" y="108" width="76" height="104" rx="3" fill="url(#towerGradSlate)" stroke="#475569" stroke-width="1.2"/>
+              <rect x="44" y="98" width="56" height="10" rx="2" fill="#1e293b" stroke="#64748b" stroke-width="1"/>
+              <rect class="win-glow" x="45" y="122" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+              <rect class="win-glow-alt" x="77" y="122" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+              <rect class="win-glow-alt" x="45" y="146" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+              <rect class="win-glow" x="77" y="146" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+              <rect class="win-glow" x="45" y="170" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+              <rect class="win-glow-alt" x="77" y="170" width="16" height="12" rx="1.5" fill="#fbbf24"/>
+            </g>
+
+            <!-- Flagship Center G+4 Residency Tower -->
+            <g class="tower-rise tower-rise-d2">
+              <rect x="132" y="64" width="108" height="148" rx="4" fill="url(#towerGradGold)" stroke="#f59e0b" stroke-width="1.6"/>
+              <rect x="148" y="52" width="76" height="12" rx="2" fill="#1e293b" stroke="#f59e0b" stroke-width="1.2"/>
+              <line x1="186" y1="36" x2="186" y2="52" stroke="#fbbf24" stroke-width="1.8"/>
+              <circle cx="186" cy="35" r="3" fill="#fbbf24"/>
+              <!-- Floor Balcony Glass Slabs -->
+              <rect class="win-glow" x="146" y="78" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="175" y="78" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="204" y="78" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="146" y="106" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="175" y="106" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="204" y="106" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="146" y="134" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="175" y="134" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="204" y="134" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="146" y="162" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="175" y="162" width="22" height="14" rx="2" fill="#fde68a"/>
+              <rect class="win-glow-alt" x="204" y="162" width="22" height="14" rx="2" fill="#fbbf24"/>
+              <!-- Grand Lobby Entrance -->
+              <rect x="172" y="190" width="28" height="22" rx="2" fill="#fbbf24" fill-opacity="0.85"/>
+            </g>
+
+            <!-- Right Contemporary Villa / Duplex Block -->
+            <g class="tower-rise tower-rise-d3">
+              <rect x="262" y="120" width="84" height="92" rx="3" fill="url(#towerGradSlate)" stroke="#38bdf8" stroke-opacity="0.7" stroke-width="1.3"/>
+              <rect x="272" y="108" width="52" height="12" rx="2" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.5"/>
+              <rect class="win-glow-alt" x="274" y="134" width="24" height="16" rx="2" fill="#fbbf24"/>
+              <rect class="win-glow" x="308" y="134" width="24" height="16" rx="2" fill="#38bdf8" fill-opacity="0.8"/>
+              <rect class="win-glow" x="274" y="164" width="58" height="14" rx="2" fill="#fde68a" fill-opacity="0.85"/>
+            </g>
+
+            <!-- Live Animated Construction Tower Crane -->
+            <g>
+              <!-- Vertical Mast -->
+              <line x1="366" y1="212" x2="366" y2="34" stroke="#f59e0b" stroke-width="3"/>
+              <line x1="374" y1="212" x2="374" y2="42" stroke="#d97706" stroke-width="2"/>
+              <!-- Horizontal Jib Boom -->
+              <line x1="250" y1="42" x2="404" y2="42" stroke="#fbbf24" stroke-width="2.5"/>
+              <line x1="370" y1="24" x2="262" y2="42" stroke="#f59e0b" stroke-opacity="0.7" stroke-width="1.2"/>
+              <line x1="370" y1="24" x2="400" y2="42" stroke="#f59e0b" stroke-opacity="0.7" stroke-width="1.2"/>
+              <!-- Moving Trolley + Swaying Steel Girder Load -->
+              <g class="crane-trolley-group">
+                <rect x="294" y="40" width="14" height="6" rx="1" fill="#f59e0b"/>
+                <g class="crane-hook-sway">
+                  <line x1="301" y1="46" x2="301" y2="82" stroke="#fde68a" stroke-width="1.4"/>
+                  <rect x="288" y="82" width="26" height="7" rx="1.5" fill="#fbbf24"/>
+                </g>
+              </g>
+            </g>
+          </svg>
+          <div class="skyline-caption-strip">
+            <span>🏗️ G+4 Residency • Villas</span>
+            <span>🧱 Seismic Zone-V RCC</span>
+            <span>🏛️ RERA Certified</span>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- 2. Credibility & Milestones Statistics -->
+    <!-- 1b. Animated Infrastructure & Real Estate Capabilities Strip -->
+    <div class="infra-marquee-bar" aria-label="Engineering Capabilities">
+      <div class="infra-marquee-track">
+        ${[0, 1].map(() => `
+          <div class="infra-marquee-item"><span class="dot">◆</span> 23+ Years Civil Engineering Heritage</div>
+          <div class="infra-marquee-item"><span class="dot">◆</span> RERA Registered: PRTR08210186</div>
+          <div class="infra-marquee-item"><span class="dot">◆</span> Earthquake-Resistant RCC Zone-V Design</div>
+          <div class="infra-marquee-item"><span class="dot">◆</span> 2BHK &amp; 3BHK Modern Apartments</div>
+          <div class="infra-marquee-item"><span class="dot">◆</span> Turnkey Villas in Shibnagar, Dhaleswar &amp; Abhoynagar</div>
+          <div class="infra-marquee-item"><span class="dot">◆</span> Direct-Contractor Transparent Pricing</div>
+        `).join('')}
+      </div>
+    </div>
+
+    <!-- 2. Credibility & Milestones Statistics (Animated Count-Up) -->
     <div class="home-stats-grid">
-      <div class="home-stat-card">
-        <div class="home-stat-number">23+</div>
+      <div class="home-stat-card" style="animation-delay:0.05s;">
+        <div class="home-stat-number"><span data-count-target="23" data-count-suffix="+">23+</span></div>
         <div class="home-stat-label">Years of Engineering Excellence</div>
-        <div class="home-stat-sub">Building trust & quality since 2001</div>
+        <div class="home-stat-sub">Building trust &amp; quality since 2001</div>
       </div>
 
-      <div class="home-stat-card">
-        <div class="home-stat-number">300+</div>
+      <div class="home-stat-card" style="animation-delay:0.12s;">
+        <div class="home-stat-number"><span data-count-target="300" data-count-suffix="+">300+</span></div>
         <div class="home-stat-label">Dream Homes Delivered</div>
-        <div class="home-stat-sub">Happy families across Agartala & Tripura</div>
+        <div class="home-stat-sub">Happy families across Agartala &amp; Tripura</div>
       </div>
 
-      <div class="home-stat-card">
-        <div class="home-stat-number">12</div>
+      <div class="home-stat-card" style="animation-delay:0.19s;">
+        <div class="home-stat-number"><span data-count-target="12" data-count-suffix="">12</span></div>
         <div class="home-stat-label">G+4 Luxury Modern Flats</div>
-        <div class="home-stat-sub">2BHK & 3BHK in Shibnagar / Dhaleswar</div>
+        <div class="home-stat-sub">2BHK &amp; 3BHK in Shibnagar / Dhaleswar</div>
       </div>
 
-      <div class="home-stat-card">
-        <div class="home-stat-number">100%</div>
-        <div class="home-stat-label">RERA & Structural Certified</div>
+      <div class="home-stat-card" style="animation-delay:0.26s;">
+        <div class="home-stat-number"><span data-count-target="100" data-count-suffix="%">100%</span></div>
+        <div class="home-stat-label">RERA &amp; Structural Certified</div>
         <div class="home-stat-sub">Earthquake-resistant RCC design</div>
       </div>
     </div>
 
+    <!-- 2b. Civil & Real Estate Execution Lifecycle -->
+    <div class="home-section-header" style="margin-bottom:1.35rem;">
+      <h2>Precision Engineering From Blueprint to Key Handover</h2>
+      <p>Every Amitus Infra residence follows strict structural testing and real-time site supervision.</p>
+    </div>
+    <div class="infra-pillars-grid">
+      <div class="infra-pillar-card" style="animation-delay:0.06s;">
+        <div class="infra-pillar-step">01</div>
+        <h4 style="margin:0 0 0.3rem 0;font-size:0.95rem;font-weight:800;">Soil Testing &amp; Vastu Planning</h4>
+        <p style="margin:0;font-size:0.78rem;color:var(--text-muted);line-height:1.5;">Geotechnical soil bearing analysis paired with cross-ventilated 2BHK/3BHK floor plans.</p>
+      </div>
+      <div class="infra-pillar-card" style="animation-delay:0.12s;">
+        <div class="infra-pillar-step">02</div>
+        <h4 style="margin:0 0 0.3rem 0;font-size:0.95rem;font-weight:800;">Lab-Tested Steel &amp; RCC</h4>
+        <p style="margin:0;font-size:0.78rem;color:var(--text-muted);line-height:1.5;">Seismic Zone-V compliant Fe-550D TMT framing and M25-grade precision concrete pours.</p>
+      </div>
+      <div class="infra-pillar-card" style="animation-delay:0.18s;">
+        <div class="infra-pillar-step">03</div>
+        <h4 style="margin:0 0 0.3rem 0;font-size:0.95rem;font-weight:800;">Branded MEP &amp; Finishing</h4>
+        <p style="margin:0;font-size:0.78rem;color:var(--text-muted);line-height:1.5;">Concealed copper wiring, CPVC plumbing, vitrified flooring, and weather-shield exteriors.</p>
+      </div>
+      <div class="infra-pillar-card" style="animation-delay:0.24s;">
+        <div class="infra-pillar-step">04</div>
+        <h4 style="margin:0 0 0.3rem 0;font-size:0.95rem;font-weight:800;">RERA Compliance &amp; Handover</h4>
+        <p style="margin:0;font-size:0.78rem;color:var(--text-muted);line-height:1.5;">Transparent construction-linked milestones with clear title &amp; on-time registry handover.</p>
+      </div>
+    </div>
+
     <!-- 3. Featured Real-World Developments (from FB & RERA records) -->
-    <div class="home-section-header">
+    <div class="home-section-header" id="home-featured-developments">
       <h2>Featured Architectural Developments</h2>
       <p>Discover our premier residential apartment complexes and turnkey dream homes in Agartala.</p>
     </div>
 
     <div class="home-projects-grid">
       <!-- Project 1: G+4 Residential Complex -->
-      <div class="home-project-card">
+      <div class="home-project-card" style="animation-delay:0.06s;">
         <div class="home-project-header">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
             <span class="project-code-tag">${g4Proj.code}</span>
@@ -4441,9 +4599,10 @@ function renderHomePage(container) {
                 <strong style="color:var(--text-main);">${g4Proj.constructionPhase}</strong>
               </div>
               <div style="display:flex;justify-content:space-between;">
-                <span style="color:var(--text-muted);">Project Progress:</span>
-                <strong style="color:var(--primary);">${g4Proj.progressPct || 58}% Complete</strong>
+                <span style="color:var(--text-muted);">Status:</span>
+                <strong style="color:var(--primary);">${Number(g4Proj.progressPct) > 0 ? g4Proj.progressPct + '% Complete' : 'Active Construction'}</strong>
               </div>
+              ${progressBarHtml(g4Proj.progressPct, 65)}
             </div>
           </div>
 
@@ -4459,7 +4618,7 @@ function renderHomePage(container) {
       </div>
 
       <!-- Project 2: Amitus Damini Residency -->
-      <div class="home-project-card">
+      <div class="home-project-card" style="animation-delay:0.14s;">
         <div class="home-project-header">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
             <span class="project-code-tag">${daminiProj.code}</span>
@@ -4485,9 +4644,10 @@ function renderHomePage(container) {
                 <strong style="color:var(--text-main);">${daminiProj.constructionPhase}</strong>
               </div>
               <div style="display:flex;justify-content:space-between;">
-                <span style="color:var(--text-muted);">Project Progress:</span>
-                <strong style="color:var(--success);">${daminiProj.progressPct || 85}% (Finishing Stage)</strong>
+                <span style="color:var(--text-muted);">Status:</span>
+                <strong style="color:var(--success);">${Number(daminiProj.progressPct) > 0 ? daminiProj.progressPct + '% (Finishing Stage)' : 'Finishing & Handover'}</strong>
               </div>
+              ${progressBarHtml(daminiProj.progressPct, 85)}
             </div>
           </div>
 
@@ -4503,7 +4663,7 @@ function renderHomePage(container) {
       </div>
 
       <!-- Project 3: Amitus Senorita Rise & Custom Homes -->
-      <div class="home-project-card">
+      <div class="home-project-card" style="animation-delay:0.22s;">
         <div class="home-project-header">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
             <span class="project-code-tag">${senoritaProj.code}</span>
@@ -4529,9 +4689,10 @@ function renderHomePage(container) {
                 <strong style="color:var(--text-main);">${senoritaProj.constructionPhase}</strong>
               </div>
               <div style="display:flex;justify-content:space-between;">
-                <span style="color:var(--text-muted);">Project Progress:</span>
-                <strong style="color:var(--primary);">${senoritaProj.progressPct || 42}% Complete</strong>
+                <span style="color:var(--text-muted);">Status:</span>
+                <strong style="color:var(--primary);">${Number(senoritaProj.progressPct) > 0 ? senoritaProj.progressPct + '% Complete' : 'Ongoing Development'}</strong>
               </div>
+              ${progressBarHtml(senoritaProj.progressPct, 48)}
             </div>
           </div>
 
@@ -4609,7 +4770,7 @@ function renderHomePage(container) {
         </div>
         <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
           <strong style="font-size:0.95rem;color:var(--primary);">Santanu Bhaumik</strong>
-          <span style="color:var(--text-muted);font-size:0.8rem;">— Founder & Managing Director, Amitus Infra (Since 2001)</span>
+          <span style="color:var(--text-muted);font-size:0.8rem;">— Founder &amp; Managing Director, Amitus Infra (Since 2001)</span>
           <a href="tel:09863177877" style="color:var(--text-main);font-size:0.75rem;font-weight:700;margin-left:auto;text-decoration:none;">
             📞 098631 77877
           </a>
@@ -4621,7 +4782,7 @@ function renderHomePage(container) {
     <div class="home-inquiry-box">
       <div style="text-align:center;max-width:600px;margin:0 auto 1.5rem auto;">
         <span class="badge" style="background:var(--primary-light);color:var(--primary);border:1px solid var(--border-focus);font-size:0.7rem;font-weight:800;text-transform:uppercase;">
-          FREE SITE VISIT & CONSULTATION
+          FREE SITE VISIT &amp; CONSULTATION
         </span>
         <h2 style="font-size:1.5rem;font-weight:800;color:var(--text-main);margin-top:0.4rem;">
           Plan Your Dream Home with Amitus Infra
@@ -4676,7 +4837,7 @@ function renderHomePage(container) {
         </div>
 
         <div style="text-align:center;margin-top:1.25rem;">
-          <button type="submit" class="btn btn-primary" style="padding:0.75rem 2rem;font-size:0.95rem;font-weight:800;border-radius:var(--radius-sm);box-shadow:0 4px 14px rgba(245,158,11,0.35);">
+          <button type="submit" class="btn btn-primary home-inquiry-submit" style="padding:0.75rem 1.5rem;font-size:0.95rem;font-weight:800;border-radius:var(--radius-sm);box-shadow:0 4px 14px rgba(245,158,11,0.35);">
             📲 Submit Inquiry via WhatsApp to Director Santanu Bhaumik ↗
           </button>
         </div>
@@ -4691,7 +4852,7 @@ function renderHomePage(container) {
         </div>
         <div>
           <h4 style="font-size:1.05rem;font-weight:800;color:var(--text-main);">
-            Amitus Infra Registered Office & Site Engineering Bay
+            Amitus Infra Registered Office &amp; Site Engineering Bay
           </h4>
           <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">
             Water Supply Road, Shibnagar, Dhaleswar, Agartala, Tripura - 799001 • Hotline: <strong>098631 77877</strong>
@@ -4709,6 +4870,33 @@ function renderHomePage(container) {
       </div>
     </div>
   `;
+
+  animateHomeCounters(container);
+}
+
+function animateHomeCounters(rootEl) {
+  if (!rootEl) return;
+  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const targets = rootEl.querySelectorAll('[data-count-target]');
+  targets.forEach(el => {
+    const endVal = Number(el.getAttribute('data-count-target')) || 0;
+    const suffix = el.getAttribute('data-count-suffix') || '';
+    if (reduced || endVal <= 0) {
+      el.textContent = `${endVal}${suffix}`;
+      return;
+    }
+    const duration = 700;
+    const startTs = performance.now();
+    const tick = (now) => {
+      if (!document.body.contains(el)) return;
+      const progress = Math.min(1, (now - startTs) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const cur = Math.round(eased * endVal);
+      el.textContent = `${cur}${suffix}`;
+      if (progress < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
 }
 
 
