@@ -183,7 +183,7 @@ async function runTestSuite() {
     assert(newPinOk.statusCode === 200, 'New hashed custom PIN (88988) logs in successfully');
 
     // Restore default hashed PIN cleanly so existing workflow stays functional
-    const restoreDefault = await makeRequest('POST', '/api/auth/update-credentials', { password: 'amitus2001', pin: '77877', supervisorPin: '1234' }, { Authorization: `Bearer ${dirToken}` });
+    const restoreDefault = await makeRequest('POST', '/api/auth/update-credentials', { password: 'amitus2001', pin: '77877', supervisorPin: '1234', staffPin: '4321' }, { Authorization: `Bearer ${dirToken}` });
     assert(restoreDefault.statusCode === 200, 'Default credentials restored cleanly in hashed form');
 
     // ----------------------------------------------------
@@ -397,9 +397,94 @@ async function runTestSuite() {
     await makeRequest('DELETE', `/api/inventory/${tempId}`, null, { Authorization: `Bearer ${dirToken}` });
 
     // ----------------------------------------------------
-    // TEST 11: Session Logout & Invalidation
+    // TEST 11: 3-Tier Login & Strict Staff Self-Attendance Isolation
     // ----------------------------------------------------
-    console.log('\n11. Testing Session Invalidation (Logout)...');
+    console.log('\n11. Testing Staff Self-Attendance Login & Strict Self-Only Isolation...');
+    const staffLogin = await makeRequest('POST', '/api/auth/login', {
+      username: '9811234567',
+      pin: '4321',
+      role: 'staff'
+    }, { 'x-forwarded-for': '198.51.100.21' });
+    assert(staffLogin.statusCode === 200 && staffLogin.data.role === 'staff' && staffLogin.data.employeeId === 'emp_1', 'Staff login via registered phone + Staff PIN (4321) succeeds');
+    const staffToken = staffLogin.data.token;
+
+    const staffData = await makeRequest('GET', '/api/data', null, { Authorization: `Bearer ${staffToken}` });
+    assert(
+      staffData.statusCode === 200 &&
+      staffData.data.role === 'staff' &&
+      staffData.data.employees.length === 1 &&
+      staffData.data.employees[0].id === 'emp_1' &&
+      staffData.data.inventory.length === 0 &&
+      staffData.data.cashFlowEntries.length === 0 &&
+      staffData.data.attendance.every(a => a.employeeId === 'emp_1' && a.earned === undefined),
+      'Staff /api/data strictly returns ONLY own employee profile & own attendance (zero inventory/financials/peers)'
+    );
+
+    const staffBlockedInv = await makeRequest('GET', '/api/inventory', null, { Authorization: `Bearer ${staffToken}` });
+    assert(staffBlockedInv.statusCode === 403, 'Staff GET /api/inventory rejected with 403 Forbidden');
+
+    const staffBlockedCash = await makeRequest('GET', '/api/cash-flow', null, { Authorization: `Bearer ${staffToken}` });
+    assert(staffBlockedCash.statusCode === 403, 'Staff GET /api/cash-flow rejected with 403 Forbidden');
+
+    const staffBlockedCsv = await makeRequest('GET', '/api/export/csv?type=attendance', null, { Authorization: `Bearer ${staffToken}` });
+    assert(staffBlockedCsv.statusCode === 403, 'Staff CSV export rejected with 403 Forbidden');
+
+    // Attempt to mark attendance for ANOTHER employee (emp_2) must be rejected with 403
+    const staffOtherGeoBlocked = await makeRequest('POST', '/api/attendance/geo-checkin', {
+      employeeId: 'emp_2',
+      action: 'checkin',
+      lat: 23.8299,
+      lng: 91.2918
+    }, { Authorization: `Bearer ${staffToken}` });
+    assert(staffOtherGeoBlocked.statusCode === 403, 'Staff geo-checkin for ANOTHER employee (emp_2) rejected with 403 Forbidden');
+
+    const staffOtherBulkBlocked = await makeRequest('POST', '/api/attendance', {
+      date: '2099-01-16',
+      records: [{ employeeId: 'emp_2', status: 'present' }]
+    }, { Authorization: `Bearer ${staffToken}` });
+    assert(staffOtherBulkBlocked.statusCode === 403, 'Staff bulk attendance for ANOTHER employee rejected with 403 Forbidden');
+
+    // Self geo-checkin & self regular attendance save SUCCEEDS
+    const staffSelfGeo = await makeRequest('POST', '/api/attendance/geo-checkin', {
+      employeeId: 'emp_1',
+      date: '2099-01-16',
+      action: 'checkin',
+      lat: 23.8299,
+      lng: 91.2918,
+      accuracy: 10
+    }, { Authorization: `Bearer ${staffToken}` });
+    assert(staffSelfGeo.statusCode === 200 && staffSelfGeo.data.record.employeeId === 'emp_1', 'Staff self geo-checkin succeeds for own account (emp_1)');
+
+    const staffSelfBulk = await makeRequest('POST', '/api/attendance', {
+      date: '2099-01-16',
+      records: [{ employeeId: 'emp_1', status: 'present', remarks: 'Self punch test' }]
+    }, { Authorization: `Bearer ${staffToken}` });
+    assert(staffSelfBulk.statusCode === 200, 'Staff self attendance save succeeds for own account');
+
+    // Per-employee custom PIN overrides global default PIN cleanly
+    const setPersonalPin = await makeRequest('PUT', '/api/employees/emp_2', { staffPin: '9988' }, { Authorization: `Bearer ${dirToken}` });
+    assert(setPersonalPin.statusCode === 200 && setPersonalPin.data.employee.hasCustomPin === true, 'Owner sets hashed personal Staff PIN for emp_2');
+
+    const emp2DefaultRejected = await makeRequest('POST', '/api/auth/login', { username: 'emp_2', pin: '4321', role: 'staff' }, { 'x-forwarded-for': '198.51.100.22' });
+    assert(emp2DefaultRejected.statusCode === 401, 'Global Staff PIN rejected for emp_2 once personal PIN is configured');
+
+    const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: 'emp_2', pin: '9988', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
+    assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === 'emp_2', 'emp_2 logs in cleanly with personal PIN (9988)');
+
+    // Cleanup temporary self-attendance test record & emp_2 custom PIN override
+    if (staffSelfGeo.data?.record?.id) {
+      await makeRequest('DELETE', `/api/attendance/${staffSelfGeo.data.record.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    }
+    await makeRequest('PUT', '/api/employees/emp_2', { clearStaffPin: true }, { Authorization: `Bearer ${dirToken}` });
+    await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${staffToken}` });
+    if (emp2PersonalOk.data?.token) {
+      await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${emp2PersonalOk.data.token}` });
+    }
+
+    // ----------------------------------------------------
+    // TEST 12: Session Logout & Invalidation
+    // ----------------------------------------------------
+    console.log('\n12. Testing Session Invalidation (Logout)...');
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 

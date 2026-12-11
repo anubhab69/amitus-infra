@@ -24,6 +24,7 @@ const state = {
     role: localStorage.getItem('amitus_auth_role') || sessionStorage.getItem('amitus_auth_role') || null,
     token: localStorage.getItem('amitus_auth_token') || sessionStorage.getItem('amitus_auth_token') || null,
     user: localStorage.getItem('amitus_auth_user') || sessionStorage.getItem('amitus_auth_user') || null,
+    employeeId: localStorage.getItem('amitus_auth_emp_id') || sessionStorage.getItem('amitus_auth_emp_id') || null,
     mode: 'hybrid'
   },
   lang: localStorage.getItem('amitus_lang') || 'en',
@@ -249,9 +250,12 @@ async function loadData() {
     state.auth.isAuthenticated = !!data.authenticated;
     if (data.role) state.auth.role = data.role;
     if (data.user) state.auth.user = data.user;
+    state.auth.employeeId = data.employeeId || (data.role === 'staff' ? state.auth.employeeId : null);
 
     if (!state.auth.isAuthenticated) {
       state.activeTab = 'home';
+    } else if (state.auth.role === 'staff' && !['home', 'daily-hazira'].includes(state.activeTab)) {
+      state.activeTab = 'daily-hazira';
     }
 
     state.settings = data.settings || state.settings;
@@ -537,8 +541,12 @@ function switchTab(tab) {
     showToast('🔒 Please enter credentials to unlock portal', 'warning');
     return;
   }
-  if (state.auth?.role === 'supervisor' && ['flat-booking', 'supplier-khata', 'boq', 'workforce-payroll'].includes(tab)) {
-    showToast('🔒 This tab requires Director access', 'warning');
+  if (state.auth?.role === 'staff' && !['home', 'daily-hazira'].includes(tab)) {
+    showToast('🔒 Staff accounts can only view and mark their own attendance', 'warning');
+    return;
+  }
+  if (state.auth?.role === 'supervisor' && ['flat-booking', 'supplier-khata', 'boq', 'workforce-payroll', 'cash-flow'].includes(tab)) {
+    showToast('🔒 This tab requires Owner / Director access', 'warning');
     return;
   }
   state.activeTab = tab;
@@ -4238,6 +4246,7 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
   const joinDateInput = document.getElementById('emp-joining-date');
   const idProofInput = document.getElementById('emp-id-proof');
   const emgContactInput = document.getElementById('emp-emergency-contact');
+  const staffPinInput = document.getElementById('emp-staff-pin');
   const notesInput = document.getElementById('emp-notes');
 
   if (empId) {
@@ -4255,6 +4264,10 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
     if (joinDateInput) joinDateInput.value = emp.joiningDate || '';
     if (idProofInput) idProofInput.value = emp.idProof || '';
     if (emgContactInput) emgContactInput.value = emp.emergencyContact || '';
+    if (staffPinInput) {
+      staffPinInput.value = '';
+      staffPinInput.placeholder = emp.hasCustomPin ? 'Custom PIN active (leave blank to keep)' : 'Leave blank to use default Staff PIN';
+    }
     if (notesInput) notesInput.value = emp.notes || '';
   } else {
     if (title) title.textContent = '👷 Add Worker / Staff Member';
@@ -4269,6 +4282,10 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
     if (joinDateInput) joinDateInput.value = new Date().toISOString().split('T')[0];
     if (idProofInput) idProofInput.value = '';
     if (emgContactInput) emgContactInput.value = '';
+    if (staffPinInput) {
+      staffPinInput.value = '';
+      staffPinInput.placeholder = 'Leave blank to use default Staff PIN';
+    }
     if (notesInput) notesInput.value = '';
   }
 
@@ -4302,6 +4319,7 @@ async function submitEmployeeForm(e) {
   const joiningDate = document.getElementById('emp-joining-date')?.value;
   const idProof = document.getElementById('emp-id-proof')?.value.trim();
   const emergencyContact = document.getElementById('emp-emergency-contact')?.value.trim();
+  const staffPin = document.getElementById('emp-staff-pin')?.value.trim();
   const notes = document.getElementById('emp-notes')?.value.trim();
 
   if (!name) {
@@ -4322,6 +4340,7 @@ async function submitEmployeeForm(e) {
     emergencyContact,
     notes
   };
+  if (staffPin) payload.staffPin = staffPin;
 
   try {
     const url = id ? `/api/employees/${id}` : '/api/employees';
@@ -5758,7 +5777,159 @@ function formatGeoBadgeHtml(attRecord) {
   return `<span class="geo-status-pill">📍 GPS Logged</span>`;
 }
 
+function renderStaffSelfAttendance(container) {
+  const emp = state.employees.find(e => e.id === state.auth.employeeId) || state.employees[0];
+  if (!emp) {
+    container.innerHTML = `<div class="content-card" style="padding:2rem;text-align:center;"><h3>Employee profile not found</h3></div>`;
+    return;
+  }
+
+  const currentDate = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
+  const isBn = state.lang === 'bn';
+  const site = getSiteProjectForEmployee(emp);
+  const att = (state.attendance || []).find(a => a.date === currentDate && a.employeeId === emp.id);
+  const status = att ? att.status : 'present';
+  const liveLoc = state.geoLocation;
+  const distToSite = (liveLoc && site && Number.isFinite(Number(site.geoLat)) && Number.isFinite(Number(site.geoLng)))
+    ? haversineMeters(liveLoc.lat, liveLoc.lng, site.geoLat, site.geoLng)
+    : null;
+  const radius = Number(site?.geoRadiusMeters) || 200;
+  const isInsideFence = distToSite !== null ? distToSite <= radius : false;
+
+  const ownHistory = [...(state.attendance || [])]
+    .filter(a => a.employeeId === emp.id)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  container.innerHTML = `
+    <div class="content-header-row" style="margin-bottom:1rem;">
+      <div>
+        <h2 style="font-size:1.35rem;font-weight:800;display:flex;align-items:center;gap:0.5rem;">
+          ${isBn ? `🪪 আমার হাজিরা ও জিও চেক-ইন — ${emp.name}` : `🪪 My Self-Attendance & GPS Check-In — ${emp.name}`}
+        </h2>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">
+          ${isBn
+            ? 'আপনি শুধুমাত্র আপনার নিজের উপস্থিতি, জিপিএস চেক-ইন এবং চেক-আউট জমা দিতে পারবেন।'
+            : 'Self-attendance portal — you can view and mark attendance strictly for your own employee account only.'}
+        </p>
+      </div>
+      <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+        <input type="date" id="hazira-date-input" value="${currentDate}" class="form-control form-control-sm" style="width:148px;" onchange="changeHaziraDate(this.value)">
+        <button class="btn btn-sm" onclick="setHaziraToday()">📅 Today</button>
+      </div>
+    </div>
+
+    <div class="geo-toolbar-banner" style="margin-bottom:1.1rem;">
+      <div style="display:flex;align-items:center;gap:0.65rem;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-secondary" id="btn-capture-hazira-gps" onclick="captureHaziraGPS()">
+          ${liveLoc ? '🔄 Refresh My GPS' : '📍 Capture My GPS'}
+        </button>
+        ${state.geoCapturing
+          ? `<span class="geo-status-pill outside">📡 Acquiring GPS Location...</span>`
+          : liveLoc
+            ? `<span class="geo-status-pill ${isInsideFence ? 'verified' : 'outside'}">${isInsideFence ? `🟢 Inside ${site?.code || 'Site'} Fence (${distToSite}m / ${radius}m)` : distToSite !== null ? `🟠 ${distToSite}m from ${site?.code || 'Site'} (Fence: ${radius}m)` : '📍 GPS Locked'}</span>
+               <span style="font-size:0.75rem;color:var(--text-muted);font-family:monospace;">${liveLoc.lat}, ${liveLoc.lng} (±${liveLoc.accuracy}m)</span>`
+            : state.geoError
+              ? `<span class="geo-status-pill error">⚠️ GPS Error: ${state.geoError}</span>`
+              : `<span class="geo-status-pill">🛰️ Tap "Capture My GPS" or tap Geo Check-In directly</span>`}
+      </div>
+      <div style="font-size:0.76rem;color:var(--text-muted);">
+        Assigned Site: <strong>${site ? `${site.code} — ${site.name}` : 'Central Depot'}</strong>
+      </div>
+    </div>
+
+    <div class="content-card" style="margin-bottom:1.25rem;padding:1.2rem;">
+      <div id="hazira-row-${emp.id}" style="display:flex;flex-direction:column;gap:1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+          <div>
+            <div style="font-size:1.1rem;font-weight:800;color:var(--text-main);">${emp.name}</div>
+            <div style="font-size:0.8rem;color:var(--text-muted);">${emp.role || emp.trade || 'Staff'} • ID: <code>${emp.id}</code></div>
+          </div>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            ${formatGeoBadgeHtml(att)}
+            ${(att?.checkInGeo || att?.checkOutGeo) ? `<button type="button" class="btn btn-xs btn-outline" onclick="openGeoAttendanceModal('${emp.id}')">🔍 View GPS Pin</button>` : ''}
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:0.85rem;background:var(--bg-subtle);padding:0.9rem;border-radius:var(--radius-sm);border:1px solid var(--border);">
+          <div>
+            <div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:0.4rem;">1. Attendance Status (${currentDate})</div>
+            <div class="hazira-status-btn-group">
+              <button type="button" class="hazira-btn ${status === 'present' ? 'active-present' : ''}" onclick="setWorkerHazira('${emp.id}', 'present')">🟢 Present</button>
+              <button type="button" class="hazira-btn ${status === 'half' ? 'active-half' : ''}" onclick="setWorkerHazira('${emp.id}', 'half')">🟡 Half</button>
+              <button type="button" class="hazira-btn ${status === 'absent' ? 'active-absent' : ''}" onclick="setWorkerHazira('${emp.id}', 'absent')">🔴 Absent</button>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:0.4rem;">2. Live GPS Punch</div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-secondary" onclick="geoCheckInEmployee('${emp.id}', 'checkin')">📍 Geo Check-In Now</button>
+              <button type="button" class="btn btn-sm btn-outline" onclick="geoCheckInEmployee('${emp.id}', 'checkout')">🏁 Geo Check-Out Now</button>
+            </div>
+            ${(att?.checkInTime || att?.checkOutTime) ? `
+              <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.35rem;">
+                ${att.checkInTime ? `In: <strong>${att.checkInTime}</strong>` : ''}
+                ${att.checkOutTime ? ` • Out: <strong>${att.checkOutTime}</strong>` : ''}
+              </div>
+            ` : ''}
+          </div>
+
+          <div>
+            <div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);margin-bottom:0.4rem;">3. Work Remarks &amp; Save</div>
+            <div style="display:flex;gap:0.4rem;">
+              <input type="text" id="hazira-rem-${emp.id}" class="form-control form-control-sm" placeholder="Today's site task..." value="${att?.remarks || ''}">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveHaziraMusterRoll()">💾 Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="content-card">
+      <div class="card-header">
+        <span class="card-title">📅 My Recent Attendance History (${ownHistory.length} Records)</span>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Site</th>
+              <th>Status</th>
+              <th>GPS Verification</th>
+              <th>Check-In Time</th>
+              <th>Check-Out Time</th>
+              <th>Remarks</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${ownHistory.length === 0 ? `
+              <tr><td colspan="7" style="text-align:center;padding:1.5rem;color:var(--text-muted);">No self-attendance records logged yet.</td></tr>
+            ` : ownHistory.map(a => {
+              const p = state.projects.find(pr => pr.id === a.projectId);
+              return `
+                <tr>
+                  <td><strong>${formatDate(a.date)}</strong></td>
+                  <td><span class="project-code-tag">${p?.code || a.projectId}</span></td>
+                  <td><span class="badge ${a.status === 'present' ? 'badge-success' : (a.status === 'half' ? 'badge-warning' : 'badge-danger')}">${a.status.toUpperCase()}</span></td>
+                  <td>${formatGeoBadgeHtml(a)}</td>
+                  <td>${a.checkInTime || '—'}</td>
+                  <td>${a.checkOutTime || '—'}</td>
+                  <td>${a.remarks || '—'}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
 function renderDailyHazira(container) {
+  if (state.auth?.role === 'staff') {
+    return renderStaffSelfAttendance(container);
+  }
   const currentDate = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
   const targetSiteId = state.selectedProjectId;
   const isDirector = state.auth.role === 'director';
@@ -7022,11 +7193,13 @@ const i18n = {
     dailyBrief: '📲 Daily Brief',
     catalog: '⭐ Catalog',
     addMaterial: '➕ Material',
-    login: '🔐 Director Login',
+    login: '🔐 Portal Login',
     logout: '🚪 Logout',
     changePassword: '🔑 Change PIN / Pass',
-    directorBadge: '👤 Director',
-    supervisorBadge: '👷 Supervisor (Munshi)',
+    directorBadge: '👑 Owner',
+    supervisorBadge: '👷 Supervisor',
+    staffBadge: '🪪 Staff (Self)',
+    myAttendance: '📍 My Attendance',
     langToggle: '🌐 বাংলা',
     present: 'Present',
     halfDay: 'Half Day',
@@ -7052,11 +7225,13 @@ const i18n = {
     dailyBrief: '📲 দৈনিক রিপোর্ট',
     catalog: '⭐ ক্যাটালগ',
     addMaterial: '➕ নতুন সামগ্রী',
-    login: '🔐 ডিরেক্টর লগইন',
+    login: '🔐 পোর্টাল লগইন',
     logout: '🚪 প্রস্থান (Logout)',
     changePassword: '🔑 পাসওয়ার্ড / পিন বদলান',
-    directorBadge: '👤 ডিরেক্টর',
-    supervisorBadge: '👷 সাইট সুপারভাইজার (মুন্সী)',
+    directorBadge: '👑 মালিক / ডিরেক্টর',
+    supervisorBadge: '👷 সাইট সুপারভাইজার',
+    staffBadge: '🪪 কর্মচারী (নিজের হাজিরা)',
+    myAttendance: '📍 আমার হাজিরা ও জিও',
     langToggle: '🌐 English',
     present: 'উপস্থিত (P)',
     halfDay: 'অর্ধদিবস (HD)',
@@ -7075,7 +7250,16 @@ function toggleLanguage() {
 
 function getDynamicNavItems() {
   const dict = i18n[state.lang] || i18n.en;
+  const role = state.auth ? state.auth.role : null;
   const todayDate = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
+
+  if (role === 'staff') {
+    return [
+      { id: 'home', label: dict.homeShowcase, group: 'Self Service' },
+      { id: 'daily-hazira', label: dict.myAttendance, group: 'Self Service' }
+    ];
+  }
+
   const presentToday = (state.attendance || []).filter(a => a.date === todayDate && a.status === 'present').length;
   const lowStockCount = (state.inventory || []).filter(i => Number(i.quantity) <= Number(i.minStockAlert)).length;
 
@@ -7112,7 +7296,6 @@ function getDynamicNavItems() {
     { id: 'supplier-khata', label: dict.supplierKhata, counter: (state.suppliers || []).length, directorOnly: true, group: 'Commercial' }
   );
 
-  const role = state.auth ? state.auth.role : null;
   return items.filter(item => !(role === 'supervisor' && item.directorOnly));
 }
 
@@ -7216,7 +7399,9 @@ function applyTranslations() {
 
   const roleLabel = document.getElementById('header-user-role-label');
   if (roleLabel && state.auth) {
-    if (state.auth.role === 'supervisor') {
+    if (state.auth.role === 'staff') {
+      roleLabel.innerHTML = `🪪 ${state.auth.user || dict.staffBadge}`;
+    } else if (state.auth.role === 'supervisor') {
       roleLabel.innerHTML = `${dict.supervisorBadge}`;
     } else {
       roleLabel.innerHTML = `${dict.directorBadge}`;
@@ -7225,7 +7410,7 @@ function applyTranslations() {
 }
 
 // ====================================================
-// DIRECTOR & SUPERVISOR AUTHENTICATION SYSTEM
+// OWNER, SUPERVISOR & STAFF AUTHENTICATION SYSTEM
 // ====================================================
 function updateAuthHeaderUi() {
   const loginBtn = document.getElementById('header-login-btn');
@@ -7243,15 +7428,17 @@ function updateAuthHeaderUi() {
       const roleLabel = document.getElementById('header-user-role-label');
       if (roleLabel) {
         const dict = i18n[state.lang] || i18n.en;
-        roleLabel.innerHTML = role === 'supervisor' ? dict.supervisorBadge : dict.directorBadge;
+        roleLabel.innerHTML = role === 'staff'
+          ? `🪪 ${state.auth.user || dict.staffBadge}`
+          : (role === 'supervisor' ? dict.supervisorBadge : dict.directorBadge);
       }
       const changeCredBtn = document.getElementById('header-change-cred-btn');
       if (changeCredBtn) {
         changeCredBtn.style.display = (role === 'director') ? 'inline-flex' : 'none';
       }
     }
-    if (opsActions) opsActions.style.display = 'inline-flex';
-    if (siteSelector) siteSelector.style.display = 'flex';
+    if (opsActions) opsActions.style.display = (role === 'staff') ? 'none' : 'inline-flex';
+    if (siteSelector) siteSelector.style.display = (role === 'staff') ? 'none' : 'flex';
   } else {
     if (loginBtn) loginBtn.style.display = 'inline-flex';
     if (userBadge) userBadge.style.display = 'none';
@@ -7355,21 +7542,45 @@ function openDirectorLoginModal() {
 function selectLoginRole(role) {
   const userInput = document.getElementById('login-username');
   const passInput = document.getElementById('login-password');
+  const roleHintInput = document.getElementById('login-role-hint');
+  const userLabel = document.getElementById('login-username-label');
+  const passLabel = document.getElementById('login-password-label');
   const dirPill = document.getElementById('role-pill-director');
   const supPill = document.getElementById('role-pill-supervisor');
+  const staffPill = document.getElementById('role-pill-staff');
+
+  if (roleHintInput) roleHintInput.value = role;
+
+  [dirPill, supPill, staffPill].forEach(p => {
+    if (p) {
+      p.classList.remove('btn-primary');
+      p.classList.add('btn-outline');
+    }
+  });
 
   if (role === 'director') {
-    if (userInput) userInput.value = 'amitus';
-    if (dirPill) dirPill.classList.add('btn-primary');
-    if (supPill) supPill.classList.remove('btn-primary');
+    if (dirPill) { dirPill.classList.add('btn-primary'); dirPill.classList.remove('btn-outline'); }
+    if (userLabel) userLabel.innerHTML = 'Owner Username / Role <span class="req">*</span>';
+    if (userInput) { userInput.value = 'amitus'; userInput.placeholder = 'e.g. amitus'; }
+    if (passLabel) passLabel.innerHTML = 'PIN or Password <span class="req">*</span>';
+    if (passInput) passInput.placeholder = 'Enter your private PIN or password';
   } else if (role === 'supervisor') {
-    if (userInput) userInput.value = 'supervisor';
-    if (supPill) supPill.classList.add('btn-primary');
-    if (dirPill) dirPill.classList.remove('btn-primary');
+    if (supPill) { supPill.classList.add('btn-primary'); supPill.classList.remove('btn-outline'); }
+    if (userLabel) userLabel.innerHTML = 'Supervisor Username <span class="req">*</span>';
+    if (userInput) { userInput.value = 'supervisor'; userInput.placeholder = 'e.g. supervisor'; }
+    if (passLabel) passLabel.innerHTML = 'Supervisor Quick PIN <span class="req">*</span>';
+    if (passInput) passInput.placeholder = 'Enter Supervisor PIN';
+  } else if (role === 'staff') {
+    if (staffPill) { staffPill.classList.add('btn-primary'); staffPill.classList.remove('btn-outline'); }
+    if (userLabel) userLabel.innerHTML = 'Registered Mobile # or Employee ID <span class="req">*</span>';
+    if (userInput) { userInput.value = ''; userInput.placeholder = 'e.g. 9811234567 or emp_1'; userInput.focus(); }
+    if (passLabel) passLabel.innerHTML = 'Staff Attendance PIN <span class="req">*</span>';
+    if (passInput) passInput.placeholder = 'Enter Staff Attendance PIN';
   }
+
   if (passInput) {
     passInput.value = '';
-    passInput.focus();
+    if (role !== 'staff') passInput.focus();
   }
 }
 
@@ -7395,6 +7606,7 @@ function openChangeCredentialsModal() {
   const passEl = document.getElementById('cred-password');
   const pinEl = document.getElementById('cred-pin');
   const supPinEl = document.getElementById('cred-supervisor-pin');
+  const staffPinEl = document.getElementById('cred-staff-pin');
   const emailEl = document.getElementById('cred-google-email');
   const clientIdEl = document.getElementById('cred-google-client-id');
 
@@ -7403,6 +7615,7 @@ function openChangeCredentialsModal() {
   if (passEl) passEl.value = '';
   if (pinEl) pinEl.value = '';
   if (supPinEl) supPinEl.value = '';
+  if (staffPinEl) staffPinEl.value = '';
   if (emailEl) emailEl.value = auth.googleEmail || 'amitusinfra2014@gmail.com';
   if (clientIdEl) clientIdEl.value = auth.googleClientId || '';
 
@@ -7411,15 +7624,16 @@ function openChangeCredentialsModal() {
 
 async function submitDirectorLogin(e) {
   e.preventDefault();
-  const username = document.getElementById('login-username')?.value.trim() || 'amitus';
+  const username = document.getElementById('login-username')?.value.trim() || '';
   const password = document.getElementById('login-password')?.value.trim() || '';
+  const roleHint = document.getElementById('login-role-hint')?.value || '';
   const remember = document.getElementById('login-remember-me')?.checked;
 
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, role: roleHint })
     });
 
     const data = await res.json();
@@ -7431,23 +7645,35 @@ async function submitDirectorLogin(e) {
     state.auth.token = data.token;
     state.auth.role = data.role || 'director';
     state.auth.user = data.user || (data.role === 'supervisor' ? 'Site Supervisor' : 'Santanu Bhaumik');
+    state.auth.employeeId = data.employeeId || null;
     state.auth.mode = data.mode || 'hybrid';
 
     if (remember) {
       localStorage.setItem('amitus_auth_token', data.token);
       localStorage.setItem('amitus_auth_user', state.auth.user);
       localStorage.setItem('amitus_auth_role', state.auth.role);
+      if (state.auth.employeeId) localStorage.setItem('amitus_auth_emp_id', state.auth.employeeId);
+      else localStorage.removeItem('amitus_auth_emp_id');
     } else {
       sessionStorage.setItem('amitus_auth_token', data.token);
       sessionStorage.setItem('amitus_auth_role', state.auth.role);
+      if (state.auth.employeeId) sessionStorage.setItem('amitus_auth_emp_id', state.auth.employeeId);
+      else sessionStorage.removeItem('amitus_auth_emp_id');
     }
 
     closeModal('modal-director-login');
     updateAuthHeaderUi();
-    const welcomeMsg = state.auth.role === 'supervisor'
-      ? `Welcome, Site Supervisor! Field portal unlocked.`
-      : `Welcome, Director ${state.auth.user}! Enterprise portal unlocked.`;
+    const welcomeMsg = state.auth.role === 'staff'
+      ? `Welcome, ${state.auth.user}! Self-attendance portal unlocked.`
+      : state.auth.role === 'supervisor'
+        ? `Welcome, Site Supervisor! Field portal unlocked.`
+        : `Welcome, Owner ${state.auth.user}! Enterprise portal unlocked.`;
     showToast(welcomeMsg, 'success');
+
+    if (state.auth.role === 'staff') {
+      state.activeTab = 'daily-hazira';
+      state.pendingTargetTab = null;
+    }
 
     // Reload full data with token
     await loadData();
@@ -7477,12 +7703,15 @@ async function directorLogout() {
   state.auth.token = null;
   state.auth.user = null;
   state.auth.role = null;
+  state.auth.employeeId = null;
   state.selectedProjectId = 'all';
   localStorage.removeItem('amitus_auth_token');
   localStorage.removeItem('amitus_auth_user');
   localStorage.removeItem('amitus_auth_role');
+  localStorage.removeItem('amitus_auth_emp_id');
   sessionStorage.removeItem('amitus_auth_token');
   sessionStorage.removeItem('amitus_auth_role');
+  sessionStorage.removeItem('amitus_auth_emp_id');
 
   updateAuthHeaderUi();
   switchTab('home');
@@ -7496,6 +7725,7 @@ async function submitChangeCredentials(e) {
   const password = document.getElementById('cred-password')?.value.trim();
   const pin = document.getElementById('cred-pin')?.value.trim();
   const supervisorPin = document.getElementById('cred-supervisor-pin')?.value.trim();
+  const staffPin = document.getElementById('cred-staff-pin')?.value.trim();
   const googleEmail = document.getElementById('cred-google-email')?.value.trim();
   const googleClientId = document.getElementById('cred-google-client-id')?.value.trim();
   const mode = document.getElementById('cred-mode')?.value;
@@ -7504,6 +7734,7 @@ async function submitChangeCredentials(e) {
   if (password) payload.password = password;
   if (pin) payload.pin = pin;
   if (supervisorPin) payload.supervisorPin = supervisorPin;
+  if (staffPin) payload.staffPin = staffPin;
 
   try {
     const res = await apiFetch('/api/auth/update-credentials', {

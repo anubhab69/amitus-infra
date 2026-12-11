@@ -312,10 +312,34 @@ function formatIstTime(dateObj = new Date()) {
   });
 }
 
-/** Strip wage amounts from attendance rows when returning data to Site Supervisors. */
+/** Strip wage amounts from attendance rows for non-director roles (supervisor & staff). */
 function sanitizeAttendanceForRole(list, role) {
-  if (role !== 'supervisor') return list || [];
+  if (role === 'director') return list || [];
   return (list || []).map(({ wageRate, earned, ...rest }) => rest);
+}
+
+/** Never expose hashed employee personal PINs in API responses; expose boolean indicator only. */
+function sanitizeEmployeeForDirector(emp) {
+  if (!emp) return emp;
+  const { staffPin, ...rest } = emp;
+  return { ...rest, hasCustomPin: Boolean(staffPin) };
+}
+
+/** Match an active employee strictly by Employee ID (e.g. emp_1) or normalized mobile digits. */
+function findActiveEmployeeByIdentifier(employees, identifier) {
+  const raw = String(identifier || '').trim().toLowerCase();
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
+
+  return (employees || []).find(e => {
+    if (e.status && e.status !== 'Active') return false;
+    if (String(e.id || '').toLowerCase() === raw) return true;
+    const empDigits = String(e.phone || '').replace(/\D/g, '');
+    if (!empDigits || !digits) return false;
+    const empLast10 = empDigits.length >= 10 ? empDigits.slice(-10) : empDigits;
+    return empDigits === digits || (last10.length >= 8 && empLast10 === last10);
+  }) || null;
 }
 
 const MATERIAL_DIVISIONS = ['Civil Items', 'Plumbing', 'Electrical', 'Colours', 'Hardware', 'CP & Sanitary'];
@@ -1054,7 +1078,23 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 401, { success: false, error: 'Authentication required to access site operations' });
         }
 
-        // 2. Role-Based Access Control (Strict Director-Only Endpoints)
+        // 2. Role-Based Access Control
+        // Staff self-attendance accounts are strictly confined to viewing/marking their own attendance ONLY.
+        if (currentSession.role === 'staff') {
+          const isAllowedForStaff = (
+            pathname === '/api/attendance' && (method === 'GET' || method === 'POST')
+          ) || (
+            pathname === '/api/attendance/geo-checkin' && method === 'POST'
+          );
+          if (!isAllowedForStaff) {
+            return sendJson(res, 403, {
+              success: false,
+              error: 'Staff accounts can only mark and view their own attendance.'
+            });
+          }
+        }
+
+        // Strict Director-Only Endpoints (Blocked for both Supervisor and Staff)
         const isDirectorOnly = (
           pathname === '/api/auth/update-credentials' ||
           pathname === '/api/backup' ||
@@ -1112,23 +1152,25 @@ const server = http.createServer(async (req, res) => {
         const storedDirPass = authConfig.password || 'amitus2001';
         const directorUser = (authConfig.username || 'amitus').trim().toLowerCase();
         const storedSupPin = authConfig.supervisorPin || '1234';
+        const storedStaffPin = authConfig.staffPin || '4321';
 
-        // 1. Check Director Credentials (strictly against configured credentials, no hardcoded backdoor)
+        // 1. Check Owner / Managing Director Credentials
         const validDirectorUser = !u ||
                                   u === directorUser ||
                                   (authConfig.phone && u === authConfig.phone.replace(/\D/g, '')) ||
                                   u === 'amitus' ||
                                   u === 'director' ||
+                                  u === 'owner' ||
                                   u === 'admin';
 
         const validDirectorPass = verifySecret(p, storedDirPass) || verifySecret(p, storedDirPin);
 
-        if (reqRole !== 'supervisor' && validDirectorUser && validDirectorPass) {
+        if ((!reqRole || reqRole === 'director' || reqRole === 'owner') && validDirectorUser && validDirectorPass) {
           resetFailedLogins(clientIp);
           const token = crypto.randomBytes(32).toString('hex');
           const session = {
             token,
-            user: authConfig.directorName || 'Santanu Bhaumik (Director)',
+            user: authConfig.directorName || 'Santanu Bhaumik (Owner)',
             role: 'director',
             loginTime: Date.now()
           };
@@ -1140,7 +1182,7 @@ const server = http.createServer(async (req, res) => {
             user: session.user,
             role: 'director',
             mode: authConfig.mode || 'hybrid',
-            message: 'Director authentication successful'
+            message: 'Owner / Director authentication successful'
           });
         }
 
@@ -1148,7 +1190,7 @@ const server = http.createServer(async (req, res) => {
         const validSupervisorUser = !u || u === 'supervisor' || u === 'munshi' || u === 'site' || u === 'amitus' || reqRole === 'supervisor';
         const validSupervisorPin = verifySecret(p, storedSupPin);
 
-        if (validSupervisorUser && validSupervisorPin) {
+        if ((!reqRole || reqRole === 'supervisor') && validSupervisorUser && validSupervisorPin) {
           resetFailedLogins(clientIp);
           const token = crypto.randomBytes(32).toString('hex');
           const session = {
@@ -1167,6 +1209,38 @@ const server = http.createServer(async (req, res) => {
             mode: authConfig.mode || 'hybrid',
             message: 'Site Supervisor authentication successful'
           });
+        }
+
+        // 3. Check Individual Staff Self-Attendance Credentials (Phone or Employee ID + PIN)
+        if ((!reqRole || reqRole === 'staff') && u && p) {
+          const matchedEmp = findActiveEmployeeByIdentifier(dbCache.employees, u);
+          if (matchedEmp) {
+            const expectedStaffSecret = matchedEmp.staffPin ? matchedEmp.staffPin : storedStaffPin;
+            if (verifySecret(p, expectedStaffSecret)) {
+              resetFailedLogins(clientIp);
+              const token = crypto.randomBytes(32).toString('hex');
+              const session = {
+                token,
+                user: matchedEmp.name,
+                role: 'staff',
+                employeeId: matchedEmp.id,
+                projectId: matchedEmp.assignedProjectId || matchedEmp.projectId || '',
+                loginTime: Date.now()
+              };
+              activeSessions.set(token, session);
+              saveSessions();
+              return sendJson(res, 200, {
+                success: true,
+                token,
+                user: matchedEmp.name,
+                role: 'staff',
+                employeeId: matchedEmp.id,
+                projectId: session.projectId,
+                mode: authConfig.mode || 'hybrid',
+                message: `Staff self-attendance login verified for ${matchedEmp.name}`
+              });
+            }
+          }
         }
 
         recordFailedLogin(clientIp);
@@ -1237,7 +1311,13 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/auth/verify' && method === 'POST') {
         const session = getAuthenticatedUser(req);
         if (session) {
-          return sendJson(res, 200, { success: true, authenticated: true, user: session.user, role: session.role });
+          return sendJson(res, 200, {
+            success: true,
+            authenticated: true,
+            user: session.user,
+            role: session.role,
+            employeeId: session.employeeId || null
+          });
         }
         return sendJson(res, 401, { success: false, authenticated: false, error: 'Session expired or invalid' });
       }
@@ -1263,6 +1343,7 @@ const server = http.createServer(async (req, res) => {
         if (body.password && body.password.trim()) dbCache.settings.auth.password = hashSecret(body.password.trim());
         if (body.pin && body.pin.trim()) dbCache.settings.auth.pin = hashSecret(body.pin.trim());
         if (body.supervisorPin && body.supervisorPin.trim()) dbCache.settings.auth.supervisorPin = hashSecret(body.supervisorPin.trim());
+        if (body.staffPin && body.staffPin.trim()) dbCache.settings.auth.staffPin = hashSecret(body.staffPin.trim());
         if (body.googleClientId !== undefined) dbCache.settings.auth.googleClientId = body.googleClientId.trim();
         if (body.googleEmail && body.googleEmail.trim()) dbCache.settings.auth.googleEmail = body.googleEmail.trim().toLowerCase();
         if (body.mode) dbCache.settings.auth.mode = body.mode;
@@ -1380,6 +1461,66 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
+        if (session.role === 'staff') {
+          const selfEmp = (dbCache.employees || []).find(e => e.id === session.employeeId);
+          const ownAttendance = sanitizeAttendanceForRole(
+            (dbCache.attendance || []).filter(a => a.employeeId === session.employeeId),
+            'staff'
+          );
+          const safeSelfSettings = {
+            businessName: dbCache.settings.businessName,
+            tagline: dbCache.settings.tagline,
+            phone: dbCache.settings.phone,
+            address: dbCache.settings.address,
+            logoUrl: dbCache.settings.logoUrl,
+            founderName: dbCache.settings.founderName,
+            auth: { enabled: true, mode: authConfig.mode || 'hybrid' }
+          };
+          return sendJson(res, 200, {
+            success: true,
+            authenticated: true,
+            role: 'staff',
+            user: selfEmp ? selfEmp.name : session.user,
+            employeeId: session.employeeId,
+            settings: safeSelfSettings,
+            projects: (dbCache.projects || []).map(p => ({
+              id: p.id,
+              name: p.name,
+              code: p.code,
+              location: p.location,
+              status: p.status,
+              isGodown: Boolean(p.isGodown),
+              geoLat: p.geoLat,
+              geoLng: p.geoLng,
+              geoRadiusMeters: p.geoRadiusMeters
+            })),
+            inventory: [],
+            transactions: [],
+            employees: selfEmp ? [{
+              id: selfEmp.id,
+              name: selfEmp.name,
+              phone: selfEmp.phone,
+              role: selfEmp.role,
+              trade: selfEmp.trade || selfEmp.role,
+              assignedProjectId: selfEmp.assignedProjectId || selfEmp.projectId,
+              wageType: selfEmp.wageType,
+              status: selfEmp.status
+            }] : [],
+            salaryPayments: [],
+            flats: [],
+            suppliers: [],
+            vendorBills: [],
+            siteExpenses: [],
+            cashFlowEntries: [],
+            attendance: ownAttendance,
+            sitePhotos: [],
+            presets: [],
+            stats: {
+              activeSites: (dbCache.projects || []).length
+            }
+          });
+        }
+
         const stats = computeStats(dbCache);
 
         return sendJson(res, 200, {
@@ -1391,7 +1532,7 @@ const server = http.createServer(async (req, res) => {
           projects: dbCache.projects,
           inventory: dbCache.inventory,
           transactions: dbCache.transactions,
-          employees: dbCache.employees,
+          employees: (dbCache.employees || []).map(sanitizeEmployeeForDirector),
           salaryPayments: dbCache.salaryPayments,
           flats: dbCache.flats || [],
           suppliers: dbCache.suppliers || [],
@@ -1573,7 +1714,7 @@ const server = http.createServer(async (req, res) => {
           if (parsedUrl.query.status) {
             list = list.filter(e => e.status === parsedUrl.query.status);
           }
-          return sendJson(res, 200, list);
+          return sendJson(res, 200, list.map(sanitizeEmployeeForDirector));
         }
 
         if (method === 'POST') {
@@ -1596,10 +1737,13 @@ const server = http.createServer(async (req, res) => {
             emergencyContact: body.emergencyContact || '',
             notes: body.notes || ''
           };
+          if (body.staffPin && String(body.staffPin).trim()) {
+            newEmp.staffPin = hashSecret(String(body.staffPin).trim());
+          }
 
           dbCache.employees.unshift(newEmp);
           saveDatabase();
-          return sendJson(res, 201, { success: true, employee: newEmp });
+          return sendJson(res, 201, { success: true, employee: sanitizeEmployeeForDirector(newEmp) });
         }
       }
 
@@ -1613,13 +1757,20 @@ const server = http.createServer(async (req, res) => {
 
         if (method === 'PUT') {
           const body = await parseJsonBody(req);
-          dbCache.employees[empIndex] = {
+          const { staffPin: rawStaffPin, clearStaffPin, hasCustomPin: _ignoreCustomPin, ...restBody } = body;
+          const nextEmp = {
             ...dbCache.employees[empIndex],
-            ...body,
+            ...restBody,
             id: empId
           };
+          if (clearStaffPin) {
+            delete nextEmp.staffPin;
+          } else if (rawStaffPin && String(rawStaffPin).trim()) {
+            nextEmp.staffPin = hashSecret(String(rawStaffPin).trim());
+          }
+          dbCache.employees[empIndex] = nextEmp;
           saveDatabase();
-          return sendJson(res, 200, { success: true, employee: dbCache.employees[empIndex] });
+          return sendJson(res, 200, { success: true, employee: sanitizeEmployeeForDirector(dbCache.employees[empIndex]) });
         }
 
         if (method === 'DELETE') {
@@ -1695,6 +1846,9 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/attendance') {
         if (method === 'GET') {
           let list = [...(dbCache.attendance || [])];
+          if (currentSession.role === 'staff') {
+            list = list.filter(a => a.employeeId === currentSession.employeeId);
+          }
           if (parsedUrl.query.date) {
             list = list.filter(a => a.date === parsedUrl.query.date);
           }
@@ -1713,6 +1867,16 @@ const server = http.createServer(async (req, res) => {
           const date = body.date || new Date().toISOString().slice(0, 10);
           const records = body.records || [];
           const sharedGeo = body.deviceLocation || null;
+
+          // Strict self-only guard for Staff accounts
+          if (currentSession.role === 'staff') {
+            if (!Array.isArray(records) || records.length === 0 || records.some(r => r.employeeId !== currentSession.employeeId)) {
+              return sendJson(res, 403, {
+                success: false,
+                error: 'Staff accounts can only mark attendance for themselves.'
+              });
+            }
+          }
 
           dbCache.attendance = dbCache.attendance || [];
           const empIds = new Set(records.map(r => r.employeeId));
@@ -1783,7 +1947,19 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname === '/api/attendance/geo-checkin' && method === 'POST') {
         const body = await parseJsonBody(req);
-        const { employeeId, action = 'checkin', lat, lng, accuracy } = body;
+        const { action = 'checkin', lat, lng, accuracy } = body;
+        let employeeId = body.employeeId;
+
+        if (currentSession.role === 'staff') {
+          if (employeeId && employeeId !== currentSession.employeeId) {
+            return sendJson(res, 403, {
+              success: false,
+              error: 'Staff accounts can only mark attendance for themselves.'
+            });
+          }
+          employeeId = currentSession.employeeId;
+        }
+
         if (!employeeId) {
           return sendJson(res, 400, { success: false, error: 'employeeId is required' });
         }
@@ -1853,9 +2029,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         saveDatabase();
-        const safeRec = currentSession.role === 'supervisor'
-          ? (({ wageRate, earned, ...rest }) => rest)(updatedRecord)
-          : updatedRecord;
+        const safeRec = sanitizeAttendanceForRole([updatedRecord], currentSession.role)[0];
 
         return sendJson(res, 200, {
           success: true,
@@ -2927,6 +3101,10 @@ const server = http.createServer(async (req, res) => {
             delete safeBackup.settings.auth.password;
             delete safeBackup.settings.auth.pin;
             delete safeBackup.settings.auth.supervisorPin;
+            delete safeBackup.settings.auth.staffPin;
+          }
+          if (Array.isArray(safeBackup.employees)) {
+            safeBackup.employees = safeBackup.employees.map(sanitizeEmployeeForDirector);
           }
           res.writeHead(200, {
             'Content-Type': 'application/json',

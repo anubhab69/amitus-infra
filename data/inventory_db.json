@@ -24,10 +24,11 @@
       "mode": "hybrid",
       "username": "amitus",
       "phone": "09863177877",
-      "password": "scrypt:099300ca2a84c17d5cbcc3c69a0adc89:5f909473ecf94f5947c88cc3e18e660e77755800bab319bc91e9b07a7af12ce15c5e0966322c984aa48c796638d68fe0ee8de0fd65fbb6f2c5d8319f27fef7e4",
-      "pin": "scrypt:e67c59cb72c7e9746b2e4604ab7d925d:1ba892adefbe7a4116e33a3aa95789e4d5896eee1888c49ebac024fb0436bd4f3fcf8ac2777772874dc5d836bc116615d179f1495eec877edffd24c4222cae28",
+      "password": "scrypt:c44539e77215c48f300b14d2c60d08e9:633fcebf2fd53fc60d7eb8ebc423aa6355d66b752ab333774f1e34da1231cdaf34365dc75c0564872fb56b9e08c76235b233f0758378e53ae64ecfcb82c81785",
+      "pin": "scrypt:ed236f91369d29051ea1aa76252c7b94:47f9f82549608fc57d393a8c941087f61f54b7f0786cda482cc17e5f041f13fc8e893d399781926399f1a23d9901df161c3af77d188adcec264fe60aa337f756",
       "directorName": "Santanu Bhaumik",
-      "supervisorPin": "scrypt:0ba79a0617abf09a14d1ae2f6c610671:42705f787f4afe897ba259f73e9cbd8a505d7ca59c39e468a1bb4e84bda68a9c22037b902cb9e2a3ace844c03a20fa2fdd9595eecb27109c3de058059ae51c3f"
+      "supervisorPin": "scrypt:0cdfae3890a60fae9cf871c70fcdab64:2c1b4c94238c81eeda300dc8b1231669746e88dc8ec48e91cfe6bb8ddded514dd74bcad81e868855ebbde0dc46d89274a0693a9f386ed5d8ce27f27349acd67e",
+      "staffPin": "scrypt:c20459332b8099f0a02ebc1f6744ac4a:488eb689ddb7525191524748933a0404e1c2e9e94d79a47b3bd3400a31cdfc67d8f95808fc63a5c321228b24c5b60fdcef962b4b1706c45bbab1ccc9a7c02621"
     }
   },
   "projects": [
@@ -696,6 +697,58 @@
     }
   ],
   "transactions": [
+    {
+      "id": "tx_0243fbe5",
+      "date": "2026-12-11T08:25:40.199Z",
+      "type": "DEALING",
+      "dealType": "Contractor Dealing",
+      "partyName": "Test Carpenter Gang",
+      "itemId": "item_ba93801d",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_horizon",
+      "quantity": 15,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 3000,
+      "challanNo": "DEAL-5209",
+      "vehicleNo": "Contractor Dealing",
+      "receivedBy": "Test Carpenter Gang",
+      "notes": "Contractor Dealing (15 Pieces/Nos)"
+    },
+    {
+      "id": "tx_8da6ef83",
+      "date": "2026-12-11T08:25:40.199Z",
+      "type": "TRANSFER",
+      "itemId": "item_12a523bc",
+      "toItemId": "item_ba93801d",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "toProjectId": "proj_horizon",
+      "quantity": 40,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 8000,
+      "challanNo": "TRF-6687",
+      "vehicleNo": "Site Logistics Truck",
+      "receivedBy": "Vikram Malhotra",
+      "notes": "Stock transfer (40 Pieces/Nos) to Amitus G+4 Residency (12 Flats)"
+    },
+    {
+      "id": "tx_27efb368",
+      "date": "2026-12-11T08:25:40.197Z",
+      "type": "INWARD",
+      "itemId": "item_12a523bc",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "quantity": 100,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 20000,
+      "challanNo": "INITIAL-STOCK",
+      "vehicleNo": "Direct Entry",
+      "receivedBy": "System Admin",
+      "notes": "Initial material stock entry"
+    },
     {
       "id": "tx_d80bb7c6",
       "date": "2026-12-11T06:51:57.759Z",
@@ -1506,6 +1559,30 @@
       "earned": 0,
       "overtimeHours": 0,
       "remarks": "Absent without notice"
+    },
+    {
+      "id": "att_3230fe28",
+      "date": "2026-12-11",
+      "projectId": "proj_horizon",
+      "employeeId": "emp_1",
+      "employeeName": "Vikram Malhotra",
+      "trade": "Site Supervisor",
+      "wageType": "Monthly Salary",
+      "status": "present",
+      "factor": 1,
+      "wageRate": 1400,
+      "overtimeHours": 0,
+      "earned": 1400,
+      "remarks": "Self punch check",
+      "checkInTime": null,
+      "checkInIso": null,
+      "checkInGeo": null,
+      "checkOutTime": null,
+      "checkOutIso": null,
+      "checkOutGeo": null,
+      "geoStatus": "untracked",
+      "distanceMeters": null,
+      "recordedBy": "Vikram Malhotra"
     }
   ],
   "sitePhotos": [

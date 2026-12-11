@@ -44,8 +44,8 @@
       <div class="header-actions">
         <!-- Authentication Section in Header -->
         <div id="header-auth-section" style="display:inline-flex;align-items:center;gap:0.35rem;">
-          <button class="btn btn-sm btn-accent" id="header-login-btn" onclick="openDirectorLoginModal()" title="Director / Supervisor Portal Login">
-            🔐 Director Login
+          <button class="btn btn-sm btn-accent" id="header-login-btn" onclick="openDirectorLoginModal()" title="Owner / Supervisor / Staff Login">
+            🔐 Portal Login
           </button>
           <div id="header-user-badge" style="display:none;align-items:center;gap:0.35rem;">
             <span class="badge badge-success" id="header-user-role-label" style="font-size:0.75rem;padding:0.35rem 0.65rem;font-weight:700;display:inline-flex;align-items:center;gap:0.3rem;" title="Logged In">
@@ -757,7 +757,7 @@
             </div>
           </div>
 
-          <div class="form-grid">
+          <div class="form-grid-3">
             <div class="form-group">
               <label class="form-label">Aadhaar / ID Card Number</label>
               <input type="text" id="emp-id-proof" class="form-control" placeholder="e.g. Aadhaar: 1234-5678-9012">
@@ -765,6 +765,10 @@
             <div class="form-group">
               <label class="form-label">Emergency Contact / Family</label>
               <input type="text" id="emp-emergency-contact" class="form-control" placeholder="e.g. Brother (+91 98765 11223)">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Personal Attendance PIN (Optional)</label>
+              <input type="password" id="emp-staff-pin" class="form-control" placeholder="Leave blank to use default Staff PIN">
             </div>
           </div>
 
@@ -1690,25 +1694,29 @@
             Founder & Director Santanu Bhaumik • Site Management
           </p>
 
-          <!-- Role Selector Pills (Sets username only, never exposes PIN) -->
-          <div style="display:flex;gap:0.4rem;margin-bottom:1rem;">
-            <button type="button" class="btn btn-xs btn-outline" id="role-pill-director" onclick="selectLoginRole('director')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
-              👑 Managing Director
+          <!-- 3-Tier Role Selector Pills (Sets role/identifier hints only, never exposes PINs) -->
+          <div style="display:flex;gap:0.35rem;margin-bottom:1rem;">
+            <button type="button" class="btn btn-xs btn-primary" id="role-pill-director" onclick="selectLoginRole('director')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.25rem;">
+              👑 Owner
             </button>
-            <button type="button" class="btn btn-xs btn-outline" id="role-pill-supervisor" onclick="selectLoginRole('supervisor')" style="flex:1;padding:0.45rem 0.3rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.3rem;">
-              👷 Site Supervisor
+            <button type="button" class="btn btn-xs btn-outline" id="role-pill-supervisor" onclick="selectLoginRole('supervisor')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.25rem;">
+              👷 Supervisor
+            </button>
+            <button type="button" class="btn btn-xs btn-outline" id="role-pill-staff" onclick="selectLoginRole('staff')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;display:flex;align-items:center;justify-content:center;gap:0.25rem;">
+              🪪 Staff
             </button>
           </div>
+          <input type="hidden" id="login-role-hint" value="director">
 
           <div style="text-align:left;">
             <div class="form-group" style="margin-bottom:0.85rem;">
-              <label class="form-label">Username / Role <span class="req">*</span></label>
-              <input type="text" id="login-username" class="form-control" required placeholder="e.g. amitus or supervisor" value="amitus" style="font-weight:600;">
+              <label class="form-label" id="login-username-label">Owner Username / Role <span class="req">*</span></label>
+              <input type="text" id="login-username" class="form-control" required placeholder="e.g. amitus" value="amitus" style="font-weight:600;">
             </div>
 
             <div class="form-group" style="margin-bottom:0.85rem;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.25rem;">
-                <label class="form-label" style="margin-bottom:0;">PIN or Password <span class="req">*</span></label>
+                <label class="form-label" id="login-password-label" style="margin-bottom:0;">PIN or Password <span class="req">*</span></label>
                 <span style="font-size:0.7rem;color:var(--primary);cursor:pointer;" onclick="toggleLoginPasswordVisibility()">👁️ Show</span>
               </div>
               <input type="password" id="login-password" class="form-control" required placeholder="Enter your private PIN or password" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
@@ -1796,7 +1804,19 @@
             <label class="form-label">New Supervisor Quick PIN</label>
             <input type="password" id="cred-supervisor-pin" class="form-control" placeholder="Leave blank to keep current">
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
-              Give this PIN to site mistris/engineers. They can mark attendance and record materials. Flat sales and supplier debt ledgers stay hidden from them.
+              Give this PIN to site mistris/supervisors. They can manage stock transfers, daily hazira, and site photos. Flat sales and financial ledgers stay hidden from them.
+            </div>
+          </div>
+
+          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.25rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
+            <span>🪪 Staff Self-Attendance Credentials (Own Attendance Only)</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Default Staff Attendance PIN</label>
+            <input type="password" id="cred-staff-pin" class="form-control" placeholder="Leave blank to keep current">
+            <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
+              Staff log in using their Registered Mobile Number (or Employee ID like <code>emp_1</code>) + this PIN (or their personal employee PIN). They can ONLY mark their own attendance.
             </div>
           </div>
 
