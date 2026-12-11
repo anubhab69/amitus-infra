@@ -489,6 +489,29 @@ async function runTestSuite() {
     const staffPhotoDeleteBlocked = await makeRequest('DELETE', `/api/site-photos/${staffPhotoUpload.data.photo.id}`, null, { Authorization: `Bearer ${staffToken}` });
     assert(staffPhotoDeleteBlocked.statusCode === 403, 'Staff DELETE /api/site-photos/:id rejected with 403 Forbidden');
 
+    // Project-wise flat unit creation, filtering & cleanup
+    const newFlatRes = await makeRequest('POST', '/api/flats', {
+      projectId: 'proj_villas',
+      flatNumber: 'VILLA-99',
+      floor: 'Custom Villa / Duplex',
+      bhk: '4BHK / Duplex',
+      areaSqFt: 2400,
+      basePrice: 9500000,
+      facing: 'North-East'
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(newFlatRes.statusCode === 201 && newFlatRes.data.flat.projectId === 'proj_villas', 'POST /api/flats creates unit scoped to project (proj_villas)');
+
+    const projFlatsGet = await makeRequest('GET', '/api/flats?projectId=proj_villas', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      projFlatsGet.statusCode === 200 &&
+      projFlatsGet.data.flats.some(f => f.id === newFlatRes.data.flat.id) &&
+      projFlatsGet.data.flats.every(f => f.projectId === 'proj_villas'),
+      'GET /api/flats?projectId=proj_villas filters units strictly by project'
+    );
+
+    const delFlatRes = await makeRequest('DELETE', `/api/flats/${newFlatRes.data.flat.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(delFlatRes.statusCode === 200, 'DELETE /api/flats/:id removes test unit cleanly');
+
     // Cleanup temporary self-attendance, photo & emp_2 custom PIN override
     if (staffPhotoUpload.data?.photo?.id) {
       await makeRequest('DELETE', `/api/site-photos/${staffPhotoUpload.data.photo.id}`, null, { Authorization: `Bearer ${dirToken}` });

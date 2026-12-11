@@ -2064,6 +2064,9 @@ const server = http.createServer(async (req, res) => {
 
         if (method === 'POST') {
           const body = await parseJsonBody(req);
+          if (!body.flatNumber || !body.projectId) {
+            return sendJson(res, 400, { error: 'Project site and Flat/Unit number are required' });
+          }
           dbCache.flats = dbCache.flats || [];
           if (body.id) {
             const idx = dbCache.flats.findIndex(f => f.id === body.id);
@@ -2075,8 +2078,8 @@ const server = http.createServer(async (req, res) => {
           }
           const newFlat = {
             id: 'flat_' + crypto.randomBytes(4).toString('hex'),
-            projectId: body.projectId || 'proj_horizon',
-            flatNumber: body.flatNumber || 'Flat',
+            projectId: body.projectId,
+            flatNumber: String(body.flatNumber).trim(),
             floor: body.floor || '1st Floor',
             bhk: body.bhk || '2BHK',
             areaSqFt: Number(body.areaSqFt) || 1000,
@@ -2091,6 +2094,15 @@ const server = http.createServer(async (req, res) => {
           saveDatabase();
           return sendJson(res, 201, { success: true, flat: newFlat });
         }
+      }
+
+      if (pathname.startsWith('/api/flats/') && method === 'DELETE' && !pathname.endsWith('/book') && !pathname.endsWith('/milestone')) {
+        const flatId = pathname.replace('/api/flats/', '');
+        const idx = (dbCache.flats || []).findIndex(f => f.id === flatId);
+        if (idx === -1) return sendJson(res, 404, { error: 'Flat not found' });
+        dbCache.flats.splice(idx, 1);
+        saveDatabase();
+        return sendJson(res, 200, { success: true, message: 'Flat unit removed' });
       }
 
       if (pathname.match(/^\/api\/flats\/([^/]+)\/book$/) && method === 'POST') {

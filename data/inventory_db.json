@@ -24,11 +24,11 @@
       "mode": "hybrid",
       "username": "amitus",
       "phone": "09863177877",
-      "password": "scrypt:a506e689c34e1021098d5c1d4856bebb:369880e8dd737051fc3731e12d27424e0607af5313efec8bfae2939c5517202a4a983dbae55a618318950f395577ea7e8a35277b9fc5ee5f244ee50c30f4a644",
-      "pin": "scrypt:5f936eb4156cdaaaefab0818605b7d38:4b9aed7819828601810f5fc2f2936226338cb34d8bde55e1bc2bfe5eb75914899e2506b9d0eb4b7a9a31ac14ec175c8f9e2ae820074a913580f4ec8f2d5f12fe",
+      "password": "scrypt:f6c19915047249277291019f896622d3:d839e008340a5aefbb6e7fc5059fac41dd6efc2ddebc72139647032e9585a51bd15cd52b1382c995f85ff245e4bcf1d9cb548e0f3656212fba91e2dc92287cc2",
+      "pin": "scrypt:0b8ba2504d11b79d5ee9d69814c9f2c3:471c3370d2db76cf458e365ac7ef3b7a3b2879ac6d776fd0107e56b1445a207c408c29d4242652f72ad3fe71406fa46260304d02816894a0083c7f3c8f34174a",
       "directorName": "Santanu Bhaumik",
-      "supervisorPin": "scrypt:79d8b1ea08dffe2a926630392c74587c:0e5d7cc8d853a4e44eed942a185f011c87edd2858aed5fdce947996a7706aff385211ae6d4fcec9a1d515227a8ab92115666c24a3c872a1a9b79faa34f105ed0",
-      "staffPin": "scrypt:32c18e1a27e1f15b4362b06c06c28e0c:c2802a6c0eae3f1abd95f71f4bf7559afec07293f1f168d337929054e8c2001abbb1203e6eab5b6044062e04a68f9508a67e235579b8a992edb871ad38daa4e8"
+      "supervisorPin": "scrypt:bab6969164ee15e6a114940a214029f5:5ff9e99cdcfbec39066d83ba9cf7435addace400969295bec26b2d2bc82adc99a3cd2b6421462cec49e4554fcf7b1acba0a1d19e62134201cc5e0aa4d5af2f0a",
+      "staffPin": "scrypt:4e4d3ca3e974a98d6514f37151612195:388a31b065dbf02f65339acb5c68176b31629af9a03eaf38f0170c829ca4846e12389343d17f0f94acd3cbc0eaeaa6a9bf73cff763e06b2d5300f2b41694062c"
     }
   },
   "projects": [
@@ -697,6 +697,58 @@
     }
   ],
   "transactions": [
+    {
+      "id": "tx_ac07721b",
+      "date": "2026-12-11T08:49:03.608Z",
+      "type": "DEALING",
+      "dealType": "Contractor Dealing",
+      "partyName": "Test Carpenter Gang",
+      "itemId": "item_bd43b9f4",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_horizon",
+      "quantity": 15,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 3000,
+      "challanNo": "DEAL-8163",
+      "vehicleNo": "Contractor Dealing",
+      "receivedBy": "Test Carpenter Gang",
+      "notes": "Contractor Dealing (15 Pieces/Nos)"
+    },
+    {
+      "id": "tx_06886fad",
+      "date": "2026-12-11T08:49:03.607Z",
+      "type": "TRANSFER",
+      "itemId": "item_d3fb19cb",
+      "toItemId": "item_bd43b9f4",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "toProjectId": "proj_horizon",
+      "quantity": 40,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 8000,
+      "challanNo": "TRF-9322",
+      "vehicleNo": "Site Logistics Truck",
+      "receivedBy": "Vikram Malhotra",
+      "notes": "Stock transfer (40 Pieces/Nos) to Amitus G+4 Residency (12 Flats)"
+    },
+    {
+      "id": "tx_f132574e",
+      "date": "2026-12-11T08:49:03.607Z",
+      "type": "INWARD",
+      "itemId": "item_d3fb19cb",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "quantity": 100,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 20000,
+      "challanNo": "INITIAL-STOCK",
+      "vehicleNo": "Direct Entry",
+      "receivedBy": "System Admin",
+      "notes": "Initial material stock entry"
+    },
     {
       "id": "tx_01ca5a17",
       "date": "2026-12-11T08:40:02.324Z",

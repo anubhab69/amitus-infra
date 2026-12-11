@@ -45,6 +45,7 @@ const state = {
   expenseFilterType: 'all',
   cashFlowFrom: '',
   cashFlowTo: '',
+  flatBookingProjectFilter: null,
   selectedHaziraDate: new Date().toISOString().slice(0, 10),
   haziraWageFilter: 'all',
   haziraGeoFilter: 'all',
@@ -395,6 +396,7 @@ function setupEventListeners() {
     if (headerSelect) {
       headerSelect.addEventListener('change', (e) => {
         const val = e.target.value;
+        state.flatBookingProjectFilter = val;
         if (val === 'all') {
           closeSiteDetailTab();
         } else {
@@ -1197,9 +1199,10 @@ function renderSiteDetail(container) {
               <strong style="color:var(--danger);margin-left:0.3rem;">${formatCurrency(siteTotalExpense)}</strong>
             </div>
           </div>
-          <div style="display:flex;gap:0.4rem;">
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
             <button class="btn btn-xs btn-outline" onclick="openSiteExpenseModal('${project.id}', 'Extra Labour')">+ Extra Labour</button>
             <button class="btn btn-xs btn-outline" onclick="openSiteExpenseModal('${project.id}', 'Extra Misc')">+ Extra Misc</button>
+            <button class="btn btn-xs btn-outline" onclick="state.flatBookingProjectFilter='${project.id}'; switchTab('flat-booking');">🏢 Project Flats (${(state.flats || []).filter(f => f.projectId === project.id).length})</button>
             <button class="btn btn-xs btn-primary" onclick="switchTab('cash-flow')">💸 Full Site Cash Flow</button>
           </div>
         </div>
@@ -6219,169 +6222,340 @@ async function saveHaziraMusterRoll() {
 }
 
 // ====================================================
-// 3. FLAT BOOKING & SALES MILESTONE TRACKER
+// 3. PROJECT-WISE FLAT BOOKING & SALES MILESTONE TRACKER
 // ====================================================
+function setFlatBookingProjectFilter(projectId) {
+  state.flatBookingProjectFilter = projectId;
+  renderActiveTab();
+}
+
 function renderFlatBooking(container) {
-  const targetSiteId = state.selectedProjectId;
-  let flats = state.flats || [];
-  if (targetSiteId !== 'all') {
-    flats = flats.filter(f => f.projectId === targetSiteId);
+  const activeFilter = state.flatBookingProjectFilter !== null
+    ? state.flatBookingProjectFilter
+    : (state.selectedProjectId || 'all');
+
+  const residentialProjects = (state.projects || []).filter(p => !isGodownProject(p));
+  const allFlats = state.flats || [];
+  let flats = allFlats;
+  if (activeFilter !== 'all') {
+    flats = allFlats.filter(f => f.projectId === activeFilter);
   }
 
-  const totalFlats = flats.length;
-  const bookedFlats = flats.filter(f => f.status === 'booked' || f.status === 'handed_over').length;
-  const availableFlats = flats.filter(f => f.status === 'available').length;
+  const computeFlatFinancials = (flatList) => {
+    const total = flatList.length;
+    const booked = flatList.filter(f => f.status === 'booked' || f.status === 'handed_over').length;
+    const avail = flatList.filter(f => f.status === 'available').length;
+    let sales = 0;
+    let collected = 0;
+    flatList.forEach(f => {
+      if (f.buyer) {
+        sales += (Number(f.buyer.agreedPrice) || Number(f.basePrice) || 0);
+        (f.milestones || []).forEach(m => {
+          if (m.status === 'paid') collected += (Number(m.amount) || 0);
+        });
+      }
+    });
+    return {
+      totalFlats: total,
+      bookedFlats: booked,
+      availableFlats: avail,
+      totalSalesValue: sales,
+      totalCollected: collected,
+      totalOutstanding: Math.max(0, sales - collected)
+    };
+  };
 
-  let totalSalesValue = 0;
-  let totalCollected = 0;
-  flats.forEach(f => {
-    if (f.buyer) {
-      totalSalesValue += (f.buyer.agreedPrice || f.basePrice);
-      (f.milestones || []).forEach(m => {
-        if (m.status === 'paid') totalCollected += (m.amount || 0);
-      });
+  const metrics = computeFlatFinancials(flats);
+
+  // Project-wise cards metrics
+  const projectSummaries = residentialProjects.map(proj => {
+    const pFlats = allFlats.filter(f => f.projectId === proj.id);
+    return { project: proj, flats: pFlats, ...computeFlatFinancials(pFlats) };
+  });
+
+  // Determine which projects to render unit grids for
+  const displayProjectSections = activeFilter === 'all'
+    ? projectSummaries.filter(ps => ps.totalFlats > 0)
+    : projectSummaries.filter(ps => ps.project.id === activeFilter);
+
+  const renderFlatCard = (f, proj) => {
+    const isBooked = f.status === 'booked' || f.status === 'handed_over';
+    let collectedPct = 0;
+    if (isBooked && f.buyer) {
+      const paidSum = (f.milestones || []).filter(m => m.status === 'paid').reduce((a, m) => a + (Number(m.amount) || 0), 0);
+      const agreed = Number(f.buyer.agreedPrice) || Number(f.basePrice) || 1;
+      collectedPct = Math.round((paidSum / agreed) * 100);
     }
-  });
 
-  const totalOutstanding = Math.max(0, totalSalesValue - totalCollected);
+    return `
+      <div class="flat-card status-${f.status}">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;gap:0.4rem;">
+            <div>
+              <span class="project-code-tag" style="font-size:0.65rem;margin-bottom:0.2rem;display:inline-block;">${proj?.code || f.projectId}</span>
+              <div>
+                <strong style="font-size:1.15rem;color:var(--text-main);">Flat ${f.flatNumber}</strong>
+                <span style="font-size:0.775rem;color:var(--text-muted);margin-left:0.35rem;">(${f.bhk})</span>
+              </div>
+            </div>
+            <span class="badge ${f.status === 'available' ? 'badge-success' : (f.status === 'booked' ? 'badge-warning' : 'badge-info')}">
+              ${f.status === 'available' ? '🟢 Available' : (f.status === 'booked' ? '🟡 Booked' : '🔵 Handed Over')}
+            </span>
+          </div>
 
-  // Group flats by floor
-  const floorGroups = {};
-  flats.forEach(f => {
-    const flr = f.floor || '1st Floor';
-    if (!floorGroups[flr]) floorGroups[flr] = [];
-    floorGroups[flr].push(f);
-  });
+          <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:0.75rem;">
+            📐 <strong>${f.areaSqFt} sq.ft</strong> • Facing: <strong>${f.facing || 'East'}</strong>
+          </div>
+
+          ${isBooked && f.buyer ? `
+            <div style="background:var(--bg-card);padding:0.6rem 0.75rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:0.75rem;font-size:0.775rem;">
+              <div style="display:flex;justify-content:space-between;margin-bottom:0.25rem;">
+                <span style="color:var(--text-muted);">Buyer:</span>
+                <strong style="color:var(--text-main);">${f.buyer.name}</strong>
+              </div>
+              <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;">
+                <span style="color:var(--text-muted);">Agreed:</span>
+                <strong style="color:var(--primary);">₹ ${(f.buyer.agreedPrice/100000).toFixed(2)} Lakhs</strong>
+              </div>
+              <div style="width:100%;height:6px;background:var(--border);border-radius:3px;overflow:hidden;">
+                <div style="width:${collectedPct}%;height:100%;background:var(--success);"></div>
+              </div>
+              <div style="text-align:right;font-size:0.7rem;color:var(--text-muted);margin-top:2px;">
+                ${collectedPct}% Paid
+              </div>
+            </div>
+          ` : `
+            <div style="font-size:1.1rem;font-weight:800;color:var(--primary);margin-bottom:0.75rem;">
+              ₹ ${(f.basePrice/100000).toFixed(2)} Lakhs
+            </div>
+          `}
+        </div>
+
+        <div style="display:flex;gap:0.4rem;">
+          ${!isBooked ? `
+            <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openBookFlatModal('${f.id}')">
+              ➕ Book Flat Unit
+            </button>
+            <button class="btn btn-xs btn-outline" style="color:var(--danger);" title="Remove Unit" onclick="deleteFlatUnit('${f.id}')">🗑️</button>
+          ` : `
+            <button class="btn btn-secondary btn-sm" style="flex:1;" onclick="showFlatDetailsModal('${f.id}')">
+              📋 Milestone Ledger &amp; Receipt
+            </button>
+          `}
+        </div>
+      </div>
+    `;
+  };
 
   container.innerHTML = `
-    <div class="content-header-row" style="margin-bottom:1.25rem;">
+    <div class="content-header-row" style="margin-bottom:1rem;">
       <div>
         <h2 style="font-size:1.4rem;font-weight:800;color:var(--text-main);display:flex;align-items:center;gap:0.5rem;">
-          🏢 Flat Booking & Construction-Linked Milestone Tracker
+          🏢 Project-Wise Flat Booking &amp; Milestone Tracker
         </h2>
         <p style="font-size:0.825rem;color:var(--text-muted);margin-top:2px;">
-          Manage the 12 flats in Amitus G+4 Shibnagar & Damini Residency, register client buyers, and track stage-wise milestone payments.
+          Browse inventory by construction project, add residential/villa units, book buyers, and track construction-linked receipts.
         </p>
+      </div>
+      <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="openAddFlatModal('${activeFilter !== 'all' ? activeFilter : ''}')">
+          ➕ Add Flat / Unit
+        </button>
       </div>
     </div>
 
-    <!-- Flat Sales Metrics -->
-    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:0.75rem;margin-bottom:1.25rem;">
+    <!-- Project Filter Pills Bar -->
+    <div class="content-card" style="padding:0.75rem 1rem;margin-bottom:1rem;display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+      <span style="font-size:0.76rem;font-weight:700;color:var(--text-muted);margin-right:0.25rem;">Filter by Project:</span>
+      <button class="btn btn-xs ${activeFilter === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="setFlatBookingProjectFilter('all')">
+        All Projects (${allFlats.length})
+      </button>
+      ${projectSummaries.map(ps => `
+        <button class="btn btn-xs ${activeFilter === ps.project.id ? 'btn-primary' : 'btn-outline'}" onclick="setFlatBookingProjectFilter('${ps.project.id}')">
+          🏢 ${ps.project.code} — ${ps.project.name} (${ps.totalFlats})
+        </button>
+      `).join('')}
+    </div>
+
+    <!-- Flat Sales Metrics (Scoped to Selected Project or All) -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:0.75rem;margin-bottom:1.15rem;">
       <div class="stat-card">
         <div class="stat-title">Total Units</div>
-        <div class="stat-value">${totalFlats}</div>
-        <div class="stat-sub">Across Residential Sites</div>
+        <div class="stat-value">${metrics.totalFlats}</div>
+        <div class="stat-sub">${activeFilter === 'all' ? 'Across Residential Projects' : (residentialProjects.find(p => p.id === activeFilter)?.code || 'Selected Project')}</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">Booked / Sold</div>
-        <div class="stat-value" style="color:var(--primary);">${bookedFlats}</div>
-        <div class="stat-sub">${totalFlats > 0 ? ((bookedFlats/totalFlats)*100).toFixed(0) : 0}% Occupancy</div>
+        <div class="stat-value" style="color:var(--primary);">${metrics.bookedFlats}</div>
+        <div class="stat-sub">${metrics.totalFlats > 0 ? ((metrics.bookedFlats / metrics.totalFlats) * 100).toFixed(0) : 0}% Occupancy</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">Available for Sale</div>
-        <div class="stat-value" style="color:var(--success);">${availableFlats}</div>
+        <div class="stat-value" style="color:var(--success);">${metrics.availableFlats}</div>
         <div class="stat-sub">Ready for Booking</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">Total Sales Booked</div>
-        <div class="stat-value">₹ ${(totalSalesValue/100000).toFixed(1)} L</div>
+        <div class="stat-value">₹ ${(metrics.totalSalesValue/100000).toFixed(1)} L</div>
         <div class="stat-sub">Agreed Contract Value</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">Collections Received</div>
-        <div class="stat-value" style="color:var(--success);">₹ ${(totalCollected/100000).toFixed(1)} L</div>
+        <div class="stat-value" style="color:var(--success);">₹ ${(metrics.totalCollected/100000).toFixed(1)} L</div>
         <div class="stat-sub">Milestones Cleared</div>
       </div>
       <div class="stat-card">
         <div class="stat-title">Outstanding Receivables</div>
-        <div class="stat-value" style="color:var(--danger);">₹ ${(totalOutstanding/100000).toFixed(1)} L</div>
+        <div class="stat-value" style="color:var(--danger);">₹ ${(metrics.totalOutstanding/100000).toFixed(1)} L</div>
         <div class="stat-sub">Remaining Balance</div>
       </div>
     </div>
 
-    <!-- Floor-by-Floor Unit Matrix Grid -->
-    ${Object.keys(floorGroups).map(floorName => `
-      <div class="flat-floor-section">
-        <div class="flat-floor-header">
-          <span>🏢 ${floorName}</span>
-          <span style="font-size:0.775rem;color:var(--text-muted);">${floorGroups[floorName].length} Flats</span>
-        </div>
-
-        <div class="flat-matrix-grid">
-          ${floorGroups[floorName].map(f => {
-            const isBooked = f.status === 'booked' || f.status === 'handed_over';
-            let collectedPct = 0;
-            if (isBooked && f.buyer) {
-              const paidSum = (f.milestones || []).filter(m => m.status === 'paid').reduce((a, m) => a + m.amount, 0);
-              collectedPct = Math.round((paidSum / f.buyer.agreedPrice) * 100);
-            }
-
-            return `
-              <div class="flat-card status-${f.status}">
-                <div>
-                  <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
-                    <div>
-                      <strong style="font-size:1.15rem;color:var(--text-main);">Flat ${f.flatNumber}</strong>
-                      <span style="font-size:0.775rem;color:var(--text-muted);margin-left:0.35rem;">(${f.bhk})</span>
-                    </div>
-                    <span class="badge ${f.status === 'available' ? 'badge-success' : (f.status === 'booked' ? 'badge-warning' : 'badge-info')}">
-                      ${f.status === 'available' ? '🟢 Available' : (f.status === 'booked' ? '🟡 Booked' : '🔵 Handed Over')}
-                    </span>
-                  </div>
-
-                  <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:0.75rem;">
-                    📐 <strong>${f.areaSqFt} sq.ft</strong> • Facing: <strong>${f.facing || 'East'}</strong>
-                  </div>
-
-                  ${isBooked && f.buyer ? `
-                    <div style="background:var(--bg-card);padding:0.6rem 0.75rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:0.75rem;font-size:0.775rem;">
-                      <div style="display:flex;justify-content:space-between;margin-bottom:0.25rem;">
-                        <span style="color:var(--text-muted);">Buyer:</span>
-                        <strong style="color:var(--text-main);">${f.buyer.name}</strong>
-                      </div>
-                      <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;">
-                        <span style="color:var(--text-muted);">Agreed:</span>
-                        <strong style="color:var(--primary);">₹ ${(f.buyer.agreedPrice/100000).toFixed(2)} Lakhs</strong>
-                      </div>
-                      <div style="width:100%;height:6px;background:var(--border);border-radius:3px;overflow:hidden;">
-                        <div style="width:${collectedPct}%;height:100%;background:var(--success);"></div>
-                      </div>
-                      <div style="text-align:right;font-size:0.7rem;color:var(--text-muted);margin-top:2px;">
-                        ${collectedPct}% Paid
-                      </div>
-                    </div>
-                  ` : `
-                    <div style="font-size:1.1rem;font-weight:800;color:var(--primary);margin-bottom:0.75rem;">
-                      ₹ ${(f.basePrice/100000).toFixed(2)} Lakhs
-                    </div>
-                  `}
-                </div>
-
-                <div style="display:flex;gap:0.4rem;">
-                  ${!isBooked ? `
-                    <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openBookFlatModal('${f.id}')">
-                      ➕ Book Flat Unit
-                    </button>
-                  ` : `
-                    <button class="btn btn-secondary btn-sm" style="flex:1;" onclick="showFlatDetailsModal('${f.id}')">
-                      📋 Milestone Ledger & Receipt
-                    </button>
-                  `}
-                </div>
+    <!-- Project-Wise Summary Overview Cards (Visible in All Projects mode) -->
+    ${activeFilter === 'all' ? `
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(290px, 1fr));gap:0.85rem;margin-bottom:1.35rem;">
+        ${projectSummaries.map(ps => `
+          <div class="content-card" style="margin-bottom:0;padding:1rem;border-top:3px solid ${ps.project.color || 'var(--primary)'};">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;margin-bottom:0.6rem;">
+              <div>
+                <span class="project-code-tag">${ps.project.code}</span>
+                <h4 style="font-size:0.98rem;font-weight:800;margin-top:0.25rem;color:var(--text-main);">${ps.project.name}</h4>
+                <div style="font-size:0.74rem;color:var(--text-muted);">${ps.project.location || ''}</div>
               </div>
-            `;
-          }).join('')}
-        </div>
+              <span class="badge badge-info">${ps.bookedFlats}/${ps.totalFlats} Sold</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:0.5rem;background:var(--bg-subtle);padding:0.6rem;border-radius:var(--radius-sm);font-size:0.74rem;margin-bottom:0.75rem;">
+              <div><div style="color:var(--text-muted);">Available</div><strong style="color:var(--success);">${ps.availableFlats} Units</strong></div>
+              <div><div style="color:var(--text-muted);">Collected</div><strong style="color:var(--primary);">₹ ${(ps.totalCollected/100000).toFixed(1)} L</strong></div>
+              <div><div style="color:var(--text-muted);">Due</div><strong style="color:var(--danger);">₹ ${(ps.totalOutstanding/100000).toFixed(1)} L</strong></div>
+            </div>
+            <div style="display:flex;gap:0.4rem;">
+              <button class="btn btn-xs btn-primary" style="flex:1;" onclick="setFlatBookingProjectFilter('${ps.project.id}')">Open Project Units →</button>
+              <button class="btn btn-xs btn-outline" onclick="openAddFlatModal('${ps.project.id}')">+ Add Unit</button>
+            </div>
+          </div>
+        `).join('')}
       </div>
-    `).join('')}
+    ` : ''}
+
+    <!-- Project-Grouped Floor-by-Floor Flat Matrix -->
+    ${displayProjectSections.map(ps => {
+      if (ps.flats.length === 0) {
+        return `
+          <div class="content-card" style="padding:2rem;text-align:center;">
+            <span class="project-code-tag">${ps.project.code}</span>
+            <h3 style="margin:0.5rem 0 0.25rem 0;">No Flats / Units Registered for ${ps.project.name} Yet</h3>
+            <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:1rem;">Add flat numbers or villas to start booking clients and tracking construction milestones for this project.</p>
+            <button class="btn btn-primary btn-sm" onclick="openAddFlatModal('${ps.project.id}')">➕ Add First Unit to ${ps.project.code}</button>
+          </div>
+        `;
+      }
+
+      const floorGroups = {};
+      ps.flats.forEach(f => {
+        const flr = f.floor || '1st Floor';
+        if (!floorGroups[flr]) floorGroups[flr] = [];
+        floorGroups[flr].push(f);
+      });
+
+      return `
+        <div class="content-card" style="padding:1.1rem;margin-bottom:1.25rem;border-left:4px solid ${ps.project.color || 'var(--primary)'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem;padding-bottom:0.65rem;border-bottom:1px solid var(--border);">
+            <div>
+              <span class="project-code-tag">${ps.project.code}</span>
+              <strong style="font-size:1.12rem;margin-left:0.4rem;color:var(--text-main);">${ps.project.name}</strong>
+              <span style="font-size:0.78rem;color:var(--text-muted);margin-left:0.4rem;">• ${ps.bookedFlats} Booked / ${ps.availableFlats} Available</span>
+            </div>
+            <button class="btn btn-xs btn-outline" onclick="openAddFlatModal('${ps.project.id}')">➕ Add Unit to ${ps.project.code}</button>
+          </div>
+
+          ${Object.keys(floorGroups).map(floorName => `
+            <div class="flat-floor-section">
+              <div class="flat-floor-header">
+                <span>🏢 ${floorName}</span>
+                <span style="font-size:0.775rem;color:var(--text-muted);">${floorGroups[floorName].length} Units</span>
+              </div>
+
+              <div class="flat-matrix-grid">
+                ${floorGroups[floorName].map(f => renderFlatCard(f, ps.project)).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }).join('')}
   `;
 }
 
+function openAddFlatModal(defaultProjId = '') {
+  updateHeaderSelectors();
+  const projSel = document.getElementById('add-flat-project-id');
+  const form = document.getElementById('form-add-flat');
+  if (form) form.reset();
+
+  if (projSel) {
+    const residential = (state.projects || []).filter(p => !isGodownProject(p));
+    projSel.innerHTML = residential.map(p => `
+      <option value="${p.id}">${p.code} — ${p.name}</option>
+    `).join('');
+    if (defaultProjId && residential.some(p => p.id === defaultProjId)) {
+      projSel.value = defaultProjId;
+    } else if (state.selectedProjectId && state.selectedProjectId !== 'all' && residential.some(p => p.id === state.selectedProjectId)) {
+      projSel.value = state.selectedProjectId;
+    }
+  }
+  openModal('modal-add-flat');
+}
+
+async function submitAddFlatForm(e) {
+  e.preventDefault();
+  const payload = {
+    projectId: document.getElementById('add-flat-project-id').value,
+    flatNumber: document.getElementById('add-flat-number').value.trim(),
+    floor: document.getElementById('add-flat-floor').value,
+    bhk: document.getElementById('add-flat-bhk').value,
+    facing: document.getElementById('add-flat-facing').value,
+    areaSqFt: Number(document.getElementById('add-flat-area').value) || 1000,
+    basePrice: Number(document.getElementById('add-flat-price').value) || 4000000
+  };
+  try {
+    const res = await apiFetch('/api/flats', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to add flat unit');
+    closeModal('modal-add-flat');
+    showToast(`Added Flat ${payload.flatNumber} cleanly!`, 'success');
+    state.flatBookingProjectFilter = payload.projectId;
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deleteFlatUnit(flatId) {
+  const flat = (state.flats || []).find(f => f.id === flatId);
+  if (!confirm(`Remove Flat ${flat ? flat.flatNumber : ''} unit from listing?`)) return;
+  try {
+    const res = await apiFetch(`/api/flats/${flatId}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed to delete flat');
+    showToast('Flat unit removed', 'info');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
 
 function openBookFlatModal(flatId) {
   const flat = (state.flats || []).find(f => f.id === flatId);
   if (!flat) return;
+  const proj = (state.projects || []).find(p => p.id === flat.projectId);
 
+  const projEl = document.getElementById('book-flat-project-display');
+  if (projEl) projEl.textContent = proj ? `🏗️ ${proj.code} — ${proj.name}` : `🏗️ ${flat.projectId}`;
   document.getElementById('book-flat-id').value = flat.id;
   document.getElementById('book-flat-number-display').textContent = `Flat ${flat.flatNumber}`;
   document.getElementById('book-flat-type-display').textContent = `(${flat.bhk} • ${flat.areaSqFt} sq.ft)`;
@@ -6431,11 +6605,15 @@ function showFlatDetailsModal(flatId) {
   });
   const balanceTotal = Math.max(0, flat.buyer.agreedPrice - paidTotal);
   const paidPct = Math.round((paidTotal / flat.buyer.agreedPrice) * 100);
+  const proj = (state.projects || []).find(p => p.id === flat.projectId);
 
   content.innerHTML = `
     <div style="background:var(--bg-subtle);padding:1rem 1.25rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:1.25rem;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:0.75rem;">
         <div>
+          <div style="font-size:0.74rem;font-weight:700;color:var(--primary);margin-bottom:0.2rem;">
+            ${proj ? `🏗️ ${proj.code} — ${proj.name}` : flat.projectId}
+          </div>
           <div style="display:flex;align-items:center;gap:0.5rem;">
             <h3 style="font-size:1.35rem;font-weight:800;color:var(--text-main);">Flat ${flat.flatNumber}</h3>
             <span class="badge badge-warning">${flat.bhk} • ${flat.areaSqFt} sq.ft</span>

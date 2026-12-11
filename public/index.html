@@ -918,6 +918,83 @@
 
 
   <!-- ==================================================== -->
+  <!-- MODAL: Add New Project Flat / Villa Unit -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-add-flat">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🏢 Add Flat / Unit to Project</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('modal-add-flat')">✕</button>
+      </div>
+      <form id="form-add-flat" onsubmit="submitAddFlatForm(event)">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Project Site <span class="req">*</span></label>
+              <select id="add-flat-project-id" class="form-control project-selector-dropdown" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Flat / Unit Number <span class="req">*</span></label>
+              <input type="text" id="add-flat-number" class="form-control" required placeholder="e.g. 201 or Villa-04">
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label class="form-label">Floor / Wing <span class="req">*</span></label>
+              <select id="add-flat-floor" class="form-control" required>
+                <option value="Ground Floor">Ground Floor</option>
+                <option value="1st Floor" selected>1st Floor</option>
+                <option value="2nd Floor">2nd Floor</option>
+                <option value="3rd Floor">3rd Floor</option>
+                <option value="4th Floor">4th Floor</option>
+                <option value="Custom Villa / Duplex">Custom Villa / Duplex</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Unit Type <span class="req">*</span></label>
+              <select id="add-flat-bhk" class="form-control" required>
+                <option value="2BHK">2BHK</option>
+                <option value="3BHK" selected>3BHK</option>
+                <option value="4BHK / Duplex">4BHK / Duplex</option>
+                <option value="1BHK">1BHK</option>
+                <option value="Commercial Unit">Commercial Unit</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Facing Direction</label>
+              <select id="add-flat-facing" class="form-control">
+                <option value="North-East">North-East</option>
+                <option value="East">East</option>
+                <option value="North">North</option>
+                <option value="South-East">South-East</option>
+                <option value="West">West</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Super Built-up Area (sq.ft) <span class="req">*</span></label>
+              <input type="number" id="add-flat-area" class="form-control" required min="100" value="1250">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Base Price (₹) <span class="req">*</span></label>
+              <input type="number" id="add-flat-price" class="form-control" required min="100000" value="4800000">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm" onclick="closeModal('modal-add-flat')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">💾 Add Flat / Unit</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
   <!-- MODAL: Book Flat Unit -->
   <!-- ==================================================== -->
   <div class="modal-overlay" id="modal-book-flat">
@@ -932,6 +1009,7 @@
         <div class="modal-body">
           <input type="hidden" id="book-flat-id">
           <div style="background:var(--bg-subtle);padding:0.75rem 1rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:1rem;">
+            <div id="book-flat-project-display" style="font-size:0.74rem;font-weight:700;color:var(--primary);margin-bottom:0.25rem;">🏢 Project</div>
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <div>
                 <strong id="book-flat-number-display" style="font-size:1.15rem;color:var(--text-main);">Flat 1A</strong>
