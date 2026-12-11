@@ -209,6 +209,8 @@ function loadDatabase() {
     dbCache.vendorBills = dbCache.vendorBills || [];
     dbCache.attendance = dbCache.attendance || [];
     dbCache.sitePhotos = dbCache.sitePhotos || [];
+    dbCache.siteExpenses = dbCache.siteExpenses || [];
+    dbCache.cashFlowEntries = dbCache.cashFlowEntries || [];
   }
 
   try {
@@ -314,6 +316,353 @@ function formatIstTime(dateObj = new Date()) {
 function sanitizeAttendanceForRole(list, role) {
   if (role !== 'supervisor') return list || [];
   return (list || []).map(({ wageRate, earned, ...rest }) => rest);
+}
+
+const MATERIAL_DIVISIONS = ['Civil Items', 'Plumbing', 'Electrical', 'Colours', 'Hardware', 'CP & Sanitary'];
+
+/** Map item category/name/division onto the 6 canonical construction divisions. */
+function resolveMaterialDivision(division, category, name) {
+  if (division && MATERIAL_DIVISIONS.includes(division)) return division;
+  const d = String(division || '').toLowerCase();
+  if (d.includes('cp') || d.includes('sanitary')) return 'CP & Sanitary';
+  if (d.includes('plumb')) return 'Plumbing';
+  if (d.includes('elect')) return 'Electrical';
+  if (d.includes('colour') || d.includes('color') || d.includes('paint')) return 'Colours';
+  if (d.includes('hardware') || d.includes('tool')) return 'Hardware';
+  if (d.includes('civil')) return 'Civil Items';
+
+  const c = String(category || '').toLowerCase();
+  const n = String(name || '').toLowerCase();
+  if (c.includes('cp') || (c.includes('sanitary') && !n.includes('pipe')) || n.includes('mixer') || n.includes('basin') || n.includes('commode') || n.includes('wc')) {
+    return n.includes('pipe') ? 'Plumbing' : 'CP & Sanitary';
+  }
+  if (c.includes('plumb') || n.includes('cpvc') || n.includes('upvc') || n.includes('pipe')) return 'Plumbing';
+  if (c.includes('elect') || n.includes('wire') || n.includes('mcb') || n.includes('switch')) return 'Electrical';
+  if (c.includes('colour') || (c.includes('paint') && !n.includes('dr. fixit') && !n.includes('waterproof'))) return 'Colours';
+  if (c.includes('hardware') || n.includes('binding wire') || n.includes('safety') || n.includes('lock') || n.includes('hinge') || n.includes('nail')) return 'Hardware';
+  return 'Civil Items';
+}
+
+/**
+ * Compute Opening Stock -> Dealing/Movements -> Closing Stock ledger per inventory item.
+ * Works consistently across any date window [fromDate, toDate] by stepping backward from live stock.
+ */
+function computeStockLedger(db, { projectId = 'all', division = 'all', fromDate = '', toDate = '' } = {}) {
+  let items = [...(db.inventory || [])];
+  if (projectId && projectId !== 'all') {
+    items = items.filter(i => i.projectId === projectId);
+  }
+
+  const allTx = [...(db.transactions || [])];
+  const fromKey = fromDate || '';
+  const toKey = toDate || '';
+
+  const rows = items.map(item => {
+    const div = resolveMaterialDivision(item.division, item.category, item.name);
+    const rate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
+    const currentQty = Number(item.quantity) || 0;
+
+    // Match transactions affecting this inventory item
+    const matchingTx = allTx.filter(tx => {
+      if (tx.itemId === item.id) return true;
+      if (tx.type === 'TRANSFER' && tx.toItemId === item.id) return true;
+      if (tx.type === 'TRANSFER' && !tx.toItemId && tx.toProjectId === item.projectId &&
+          String(tx.itemName || '').toLowerCase() === String(item.name || '').toLowerCase()) {
+        return true;
+      }
+      return false;
+    });
+
+    const getDeltaForItem = (tx) => {
+      const q = Number(tx.quantity) || 0;
+      if (tx.type === 'INWARD' || tx.type === 'RETURN') return { delta: q, kind: 'inward' };
+      if (tx.type === 'OUTWARD' || tx.type === 'DEALING') return { delta: -q, kind: 'dealing' };
+      if (tx.type === 'TRANSFER') {
+        const isIncoming = tx.toItemId === item.id ||
+          (!tx.toItemId && tx.toProjectId === item.projectId && tx.projectId !== item.projectId);
+        const isOutgoing = tx.itemId === item.id && tx.projectId === item.projectId && tx.toProjectId !== item.projectId;
+        if (isIncoming) return { delta: q, kind: 'transferIn' };
+        if (isOutgoing) return { delta: -q, kind: 'transferOut' };
+      }
+      return { delta: 0, kind: 'none' };
+    };
+
+    let afterToDelta = 0;
+    let inwardQty = 0;
+    let dealingQty = 0;
+    let transferInQty = 0;
+    let transferOutQty = 0;
+
+    matchingTx.forEach(tx => {
+      const txDay = String(tx.date || '').slice(0, 10);
+      const { delta, kind } = getDeltaForItem(tx);
+      if (!delta || kind === 'none') return;
+
+      if (toKey && txDay > toKey) {
+        afterToDelta += delta;
+        return;
+      }
+      if (fromKey && txDay < fromKey) {
+        return;
+      }
+
+      if (kind === 'inward') inwardQty += Math.abs(delta);
+      if (kind === 'dealing') dealingQty += Math.abs(delta);
+      if (kind === 'transferIn') transferInQty += Math.abs(delta);
+      if (kind === 'transferOut') transferOutQty += Math.abs(delta);
+    });
+
+    const periodNetDelta = inwardQty + transferInQty - dealingQty - transferOutQty;
+    const closingStock = Math.max(0, Number((currentQty - afterToDelta).toFixed(2)));
+    const openingStock = !fromKey && !toKey && item.openingStock !== undefined && periodNetDelta === 0
+      ? Number(item.openingStock)
+      : Math.max(0, Number((closingStock - periodNetDelta).toFixed(2)));
+
+    const proj = (db.projects || []).find(p => p.id === item.projectId);
+
+    return {
+      itemId: item.id,
+      projectId: item.projectId,
+      projectCode: proj ? proj.code : item.projectId,
+      projectName: proj ? proj.name : item.projectId,
+      isGodown: Boolean(proj?.isGodown || proj?.type?.toLowerCase().includes('yard') || proj?.type?.toLowerCase().includes('godown')),
+      name: item.name,
+      sku: item.sku || '',
+      category: item.category || 'General',
+      division: div,
+      unit: item.unit || 'Units',
+      unitRate: rate,
+      openingStock,
+      inwardQty: Number(inwardQty.toFixed(2)),
+      transferInQty: Number(transferInQty.toFixed(2)),
+      dealingQty: Number(dealingQty.toFixed(2)),
+      transferOutQty: Number(transferOutQty.toFixed(2)),
+      closingStock,
+      openingValue: Math.round(openingStock * rate),
+      dealingValue: Math.round(dealingQty * rate),
+      closingValue: Math.round(closingStock * rate)
+    };
+  }).filter(r => !division || division === 'all' || r.division === division);
+
+  const summary = rows.reduce((acc, r) => {
+    acc.itemCount += 1;
+    acc.openingValue += r.openingValue;
+    acc.dealingValue += r.dealingValue;
+    acc.closingValue += r.closingValue;
+    return acc;
+  }, { itemCount: 0, openingValue: 0, dealingValue: 0, closingValue: 0 });
+
+  return { summary, rows };
+}
+
+/**
+ * Aggregate unified Cash Flow (Inflows vs Outflows) plus Site-Wise Expense & Stock metrics.
+ * Combines Flat Milestone receipts, Manual Cash Flow entries, Payroll, Supplier Payments,
+ * and Site-Wise Extra Labour / Extra Misc expenses without double counting.
+ */
+function computeSiteExpensesAndCashFlow(db, { projectId = 'all', fromDate = '', toDate = '' } = {}) {
+  const projects = db.projects || [];
+  const ledgerEvents = [];
+
+  const inRange = (d) => {
+    const day = String(d || '').slice(0, 10);
+    if (fromDate && day < fromDate) return false;
+    if (toDate && day > toDate) return false;
+    return true;
+  };
+
+  // 1. Flat Booking Paid Milestones -> INFLOW
+  (db.flats || []).forEach(flat => {
+    if (!flat.buyer) return;
+    (flat.milestones || []).forEach(m => {
+      if (m.status === 'paid' && Number(m.amount) > 0) {
+        const payDate = m.paidDate || flat.buyer.bookingDate || '2026-11-01';
+        if (!inRange(payDate)) return;
+        ledgerEvents.push({
+          id: `flat_${flat.id}_${m.id}`,
+          date: payDate,
+          projectId: flat.projectId,
+          flowType: 'INFLOW',
+          source: 'Flat Booking Milestone',
+          category: 'Client Installment Receipt',
+          description: `Flat ${flat.flatNumber} (${flat.buyer.name}) — ${m.stage || m.title || 'Installment'}`,
+          partyName: flat.buyer.name,
+          amount: Number(m.amount) || 0,
+          paymentMode: 'Bank / Booking',
+          editable: false
+        });
+      }
+    });
+  });
+
+  // 2. Manual Cash Flow Entries -> INFLOW or OUTFLOW
+  (db.cashFlowEntries || []).forEach(cf => {
+    if (!inRange(cf.date)) return;
+    ledgerEvents.push({
+      id: cf.id,
+      date: cf.date,
+      projectId: cf.projectId || 'all',
+      flowType: cf.flowType === 'INFLOW' ? 'INFLOW' : 'OUTFLOW',
+      source: 'Direct Cash Ledger',
+      category: cf.category || 'Cash Movement',
+      description: cf.description || '',
+      partyName: cf.partyName || '',
+      amount: Number(cf.amount) || 0,
+      paymentMode: cf.paymentMode || 'Cash',
+      refNo: cf.refNo || '',
+      editable: true,
+      collection: 'cashFlowEntries'
+    });
+  });
+
+  // 3. Salary & Wage Disbursements -> OUTFLOW
+  (db.salaryPayments || []).forEach(pay => {
+    if (!inRange(pay.date)) return;
+    ledgerEvents.push({
+      id: `pay_${pay.id}`,
+      date: pay.date,
+      projectId: pay.projectId || 'all',
+      flowType: 'OUTFLOW',
+      source: 'Staff Payroll',
+      category: pay.type || 'Salary / Wage Payout',
+      description: `${pay.employeeName}${pay.period ? ` (${pay.period})` : ''}`,
+      partyName: pay.employeeName,
+      amount: Number(pay.amount) || 0,
+      paymentMode: pay.paymentMode || 'Cash',
+      refNo: pay.transactionRef || '',
+      editable: false
+    });
+  });
+
+  // 4. Supplier Vendor Bill Payments -> OUTFLOW
+  (db.vendorBills || []).forEach(bill => {
+    const payments = bill.payments || [];
+    if (payments.length > 0) {
+      payments.forEach((p, idx) => {
+        const payDate = p.date || bill.billDate;
+        if (!inRange(payDate)) return;
+        ledgerEvents.push({
+          id: `vpay_${bill.id}_${idx}`,
+          date: payDate,
+          projectId: bill.projectId || 'all',
+          flowType: 'OUTFLOW',
+          source: 'Supplier Khata Payment',
+          category: 'Material Supplier Payment',
+          description: `${bill.supplierName} (${bill.invoiceNumber})`,
+          partyName: bill.supplierName,
+          amount: Number(p.amount) || 0,
+          paymentMode: p.mode || 'Bank Transfer',
+          refNo: bill.invoiceNumber || '',
+          editable: false
+        });
+      });
+    } else if (Number(bill.paidAmount) > 0 && inRange(bill.billDate)) {
+      ledgerEvents.push({
+        id: `vbill_${bill.id}`,
+        date: bill.billDate,
+        projectId: bill.projectId || 'all',
+        flowType: 'OUTFLOW',
+        source: 'Supplier Khata Payment',
+        category: 'Material Supplier Payment',
+        description: `${bill.supplierName} (${bill.invoiceNumber})`,
+        partyName: bill.supplierName,
+        amount: Number(bill.paidAmount) || 0,
+        paymentMode: 'Bank Transfer',
+        refNo: bill.invoiceNumber || '',
+        editable: false
+      });
+    }
+  });
+
+  // 5. Site-Wise Extra Labour & Extra Misc Expenses -> OUTFLOW
+  (db.siteExpenses || []).forEach(exp => {
+    if (!inRange(exp.date)) return;
+    ledgerEvents.push({
+      id: exp.id,
+      date: exp.date,
+      projectId: exp.projectId || 'all',
+      flowType: 'OUTFLOW',
+      source: exp.expenseType === 'Extra Labour' ? 'Site Extra Labour' : 'Site Extra Misc',
+      category: exp.expenseType || 'Extra Misc',
+      description: `${exp.title}${exp.workerCount > 0 ? ` (${exp.workerCount} workers)` : ''}`,
+      partyName: exp.paidTo || '',
+      amount: Number(exp.amount) || 0,
+      paymentMode: exp.paymentMode || 'Cash',
+      refNo: exp.receiptNo || '',
+      editable: true,
+      collection: 'siteExpenses'
+    });
+  });
+
+  const filteredEvents = (projectId && projectId !== 'all')
+    ? ledgerEvents.filter(e => e.projectId === projectId)
+    : ledgerEvents;
+
+  filteredEvents.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  let totalInflow = 0;
+  let totalOutflow = 0;
+  filteredEvents.forEach(e => {
+    if (e.flowType === 'INFLOW') totalInflow += e.amount;
+    else totalOutflow += e.amount;
+  });
+
+  // Per-Site Breakdown (Expense + Stock Management + Extra Labour + Extra Misc)
+  const siteBreakdown = projects.map(p => {
+    const siteItems = (db.inventory || []).filter(i => i.projectId === p.id);
+    const closingStockValue = siteItems.reduce((acc, i) => acc + ((Number(i.quantity) || 0) * (Number(i.unitRate ?? i.subsidizedPrice ?? i.standardPrice) || 0)), 0);
+    const siteExps = (db.siteExpenses || []).filter(e => e.projectId === p.id && inRange(e.date));
+    const extraLabourTotal = siteExps.filter(e => e.expenseType === 'Extra Labour').reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+    const extraMiscTotal = siteExps.filter(e => e.expenseType !== 'Extra Labour').reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+
+    const payrollPaid = ledgerEvents
+      .filter(e => e.projectId === p.id && e.source === 'Staff Payroll')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const supplierPaid = ledgerEvents
+      .filter(e => e.projectId === p.id && e.source === 'Supplier Khata Payment')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const directOutflow = ledgerEvents
+      .filter(e => e.projectId === p.id && e.source === 'Direct Cash Ledger' && e.flowType === 'OUTFLOW')
+      .reduce((acc, e) => acc + e.amount, 0);
+    const siteInflow = ledgerEvents
+      .filter(e => e.projectId === p.id && e.flowType === 'INFLOW')
+      .reduce((acc, e) => acc + e.amount, 0);
+
+    const totalSiteExpense = payrollPaid + supplierPaid + extraLabourTotal + extraMiscTotal + directOutflow;
+
+    return {
+      projectId: p.id,
+      code: p.code,
+      name: p.name,
+      isGodown: Boolean(p.isGodown || p.type?.toLowerCase().includes('yard') || p.type?.toLowerCase().includes('godown')),
+      stockItemCount: siteItems.length,
+      closingStockValue: Math.round(closingStockValue),
+      payrollPaid: Math.round(payrollPaid),
+      supplierPaid: Math.round(supplierPaid),
+      extraLabourTotal: Math.round(extraLabourTotal),
+      extraMiscTotal: Math.round(extraMiscTotal),
+      directOutflow: Math.round(directOutflow),
+      totalSiteExpense: Math.round(totalSiteExpense),
+      siteInflow: Math.round(siteInflow),
+      netCashPosition: Math.round(siteInflow - totalSiteExpense)
+    };
+  });
+
+  const extraLabourGrandTotal = siteBreakdown.reduce((acc, s) => acc + s.extraLabourTotal, 0);
+  const extraMiscGrandTotal = siteBreakdown.reduce((acc, s) => acc + s.extraMiscTotal, 0);
+
+  return {
+    summary: {
+      totalInflow: Math.round(totalInflow),
+      totalOutflow: Math.round(totalOutflow),
+      netCashFlow: Math.round(totalInflow - totalOutflow),
+      extraLabourTotal: Math.round(extraLabourGrandTotal),
+      extraMiscTotal: Math.round(extraMiscGrandTotal),
+      totalExtraSiteExpenses: Math.round(extraLabourGrandTotal + extraMiscGrandTotal)
+    },
+    siteBreakdown,
+    events: filteredEvents
+  };
 }
 
 // Compute comprehensive real-time statistics including workforce, salary burn, and materials
@@ -715,11 +1064,14 @@ const server = http.createServer(async (req, res) => {
           pathname === '/api/flats' || pathname.startsWith('/api/flats/') ||
           pathname === '/api/suppliers' || pathname.startsWith('/api/suppliers/') ||
           pathname === '/api/vendor-bills' || pathname.startsWith('/api/vendor-bills/') ||
+          pathname === '/api/site-expenses' || pathname.startsWith('/api/site-expenses/') ||
+          pathname === '/api/cash-flow' || pathname.startsWith('/api/cash-flow/') ||
+          pathname === '/api/stock/set-opening' ||
           (pathname === '/api/projects' && method !== 'GET') ||
           (pathname.startsWith('/api/projects/') && !pathname.endsWith('/quick-staff') && method !== 'GET') ||
           (pathname.startsWith('/api/attendance/') && method === 'DELETE') ||
           (pathname.startsWith('/api/inventory/') && method === 'DELETE') ||
-          (pathname === '/api/export/csv' && ['employees', 'payroll'].includes(parsedUrl.query.type))
+          (pathname === '/api/export/csv' && ['employees', 'payroll', 'cash-flow', 'site-expenses'].includes(parsedUrl.query.type))
         );
 
         if (isDirectorOnly && currentSession.role !== 'director') {
@@ -1015,6 +1367,8 @@ const server = http.createServer(async (req, res) => {
               phone: s.phone
             })),
             vendorBills: [],
+            siteExpenses: [],
+            cashFlowEntries: [],
             attendance: sanitizeAttendanceForRole(dbCache.attendance || [], 'supervisor'),
             sitePhotos: dbCache.sitePhotos || [],
             presets: presetsCache,
@@ -1042,6 +1396,9 @@ const server = http.createServer(async (req, res) => {
           flats: dbCache.flats || [],
           suppliers: dbCache.suppliers || [],
           vendorBills: dbCache.vendorBills || [],
+          siteExpenses: dbCache.siteExpenses || [],
+          cashFlowEntries: dbCache.cashFlowEntries || [],
+          cashFlowSummary: computeSiteExpensesAndCashFlow(dbCache).summary,
           attendance: dbCache.attendance || [],
           sitePhotos: dbCache.sitePhotos || [],
           presets: presetsCache,
@@ -1806,15 +2163,22 @@ const server = http.createServer(async (req, res) => {
           }
 
           const unitRate = Number(body.unitRate ?? body.purchaseRate ?? body.subsidizedPrice ?? body.standardPrice) || 0;
+          const division = resolveMaterialDivision(body.division, body.category, body.name);
+          const qty = Number(body.quantity) || 0;
+          const openingStock = body.openingStock !== undefined && body.openingStock !== ''
+            ? Math.max(0, Number(body.openingStock) || 0)
+            : qty;
 
           const newItem = {
             id: 'item_' + crypto.randomUUID().slice(0, 8),
             projectId: body.projectId,
             name: body.name.trim(),
             sku: (body.sku || 'MAT-' + Math.floor(1000 + Math.random() * 9000)).trim(),
-            category: body.category || 'General',
+            category: body.category || division,
+            division,
             unit: body.unit || 'Pieces/Nos',
-            quantity: Number(body.quantity) || 0,
+            openingStock,
+            quantity: qty,
             minStockAlert: Number(body.minStockAlert) || 10,
             unitRate,
             deliveryETA: body.deliveryETA || 'In Stock',
@@ -1868,9 +2232,17 @@ const server = http.createServer(async (req, res) => {
           const { standardPrice, subsidizedPrice, subsidyType, subsidyValue, subsidyScheme, subsidyStatus, ...cleanBody } = body;
           const { standardPrice: _sp, subsidizedPrice: _subp, subsidyType: _st, subsidyValue: _sv, subsidyScheme: _ss, subsidyStatus: _sst, ...cleanExisting } = dbCache.inventory[itemIndex];
 
+          const nextCat = cleanBody.category || cleanExisting.category;
+          const nextName = cleanBody.name || cleanExisting.name;
+          const nextDiv = resolveMaterialDivision(cleanBody.division ?? cleanExisting.division, nextCat, nextName);
+
           dbCache.inventory[itemIndex] = {
             ...cleanExisting,
             ...cleanBody,
+            division: nextDiv,
+            openingStock: body.openingStock !== undefined && body.openingStock !== ''
+              ? Math.max(0, Number(body.openingStock) || 0)
+              : (cleanExisting.openingStock ?? oldQty),
             unitRate: resolvedRate,
             id: itemId
           };
@@ -2017,7 +2389,9 @@ const server = http.createServer(async (req, res) => {
           name: preset.name,
           sku: preset.id.replace('pre_', '').toUpperCase() + '-' + Math.floor(100 + Math.random() * 900),
           category: preset.category,
+          division: preset.division || resolveMaterialDivision(null, preset.category, preset.name),
           unit: preset.unit,
+          openingStock: 0,
           quantity: qty,
           minStockAlert: preset.defaultMinAlert || 10,
           unitRate: unitRate,
@@ -2100,14 +2474,16 @@ const server = http.createServer(async (req, res) => {
             name: sourceItem.name,
             sku: sourceItem.sku,
             category: sourceItem.category,
+            division: resolveMaterialDivision(sourceItem.division, sourceItem.category, sourceItem.name),
             unit: sourceItem.unit,
+            openingStock: 0,
             quantity: qty,
             minStockAlert: sourceItem.minStockAlert,
             unitRate: sourceRate,
             deliveryETA: 'Transferred',
             supplier: sourceItem.supplier,
             supplierContact: sourceItem.supplierContact,
-            locationInSite: body.targetLocation || 'Site Receiving Bay',
+            locationInSite: body.targetLocation || (targetProj.isGodown ? 'Central Godown Storage' : 'Site Receiving Bay'),
             lastRestocked: new Date().toISOString(),
             notes: `Transferred from ${sourceItem.projectId}`
           };
@@ -2119,6 +2495,7 @@ const server = http.createServer(async (req, res) => {
           date: new Date().toISOString(),
           type: 'TRANSFER',
           itemId: sourceItem.id,
+          toItemId: targetItem.id,
           itemName: sourceItem.name,
           projectId: sourceItem.projectId,
           toProjectId: targetProjectId,
@@ -2129,7 +2506,7 @@ const server = http.createServer(async (req, res) => {
           challanNo: body.challanNo || 'TRF-' + Math.floor(1000 + Math.random() * 9000),
           vehicleNo: body.vehicleNo || 'Site Logistics Truck',
           receivedBy: body.receivedBy || targetProj.supervisorName || 'Site Incharge',
-          notes: body.notes || `Inter-site transfer of ${qty} ${sourceItem.unit}`
+          notes: body.notes || `Stock transfer (${qty} ${sourceItem.unit}) to ${targetProj.name}`
         };
 
         dbCache.transactions.unshift(tx);
@@ -2188,9 +2565,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { success: true, item, transaction: tx });
       }
 
-      if (pathname === '/api/transactions/outward' && method === 'POST') {
+      if ((pathname === '/api/transactions/outward' || pathname === '/api/transactions/dealing') && method === 'POST') {
         const body = await parseJsonBody(req);
-        const { itemId, quantity, challanNo, receivedBy, notes } = body;
+        const { itemId, quantity, challanNo, receivedBy, notes, dealType, partyName } = body;
         const qty = Number(quantity);
 
         if (!itemId || isNaN(qty) || qty <= 0) {
@@ -2203,16 +2580,19 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (item.quantity < qty) {
-          return sendJson(res, 400, { error: `Cannot issue ${qty}. Current stock is only ${item.quantity} ${item.unit}.` });
+          return sendJson(res, 400, { error: `Cannot deal/issue ${qty}. Current stock is only ${item.quantity} ${item.unit}.` });
         }
 
         item.quantity = Number(item.quantity) - qty;
         const itemRate = Number(item.unitRate ?? item.subsidizedPrice ?? item.standardPrice) || 0;
+        const resolvedDealType = dealType || (pathname.endsWith('/dealing') ? 'Subcontractor / Party Dealing' : 'Site Consumption');
 
         const tx = {
           id: 'tx_' + crypto.randomUUID().slice(0, 8),
           date: new Date().toISOString(),
-          type: 'OUTWARD',
+          type: pathname.endsWith('/dealing') ? 'DEALING' : 'OUTWARD',
+          dealType: resolvedDealType,
+          partyName: partyName || receivedBy || '',
           itemId: item.id,
           itemName: item.name,
           projectId: item.projectId,
@@ -2220,16 +2600,156 @@ const server = http.createServer(async (req, res) => {
           unit: item.unit,
           unitRate: itemRate,
           totalValue: qty * itemRate,
-          challanNo: challanNo || 'ISSUE-' + Math.floor(1000 + Math.random() * 9000),
-          vehicleNo: 'Site Consumption',
-          receivedBy: receivedBy || 'Work Foreman',
-          notes: notes || 'Issued for site execution'
+          challanNo: challanNo || (pathname.endsWith('/dealing') ? 'DEAL-' : 'ISSUE-') + Math.floor(1000 + Math.random() * 9000),
+          vehicleNo: resolvedDealType,
+          receivedBy: partyName || receivedBy || 'Work Foreman',
+          notes: notes || `${resolvedDealType} (${qty} ${item.unit})`
         };
 
         dbCache.transactions.unshift(tx);
         saveDatabase();
 
         return sendJson(res, 200, { success: true, item, transaction: tx });
+      }
+
+      // 10b. Opening / Dealing / Closing Stock Register Ledger
+      if (pathname === '/api/stock-ledger' && method === 'GET') {
+        const ledger = computeStockLedger(dbCache, {
+          projectId: parsedUrl.query.projectId || 'all',
+          division: parsedUrl.query.division || 'all',
+          fromDate: parsedUrl.query.from || '',
+          toDate: parsedUrl.query.to || ''
+        });
+        return sendJson(res, 200, {
+          success: true,
+          divisions: MATERIAL_DIVISIONS,
+          summary: ledger.summary,
+          rows: ledger.rows
+        });
+      }
+
+      if (pathname === '/api/stock/set-opening' && method === 'POST') {
+        const body = await parseJsonBody(req);
+        const item = (dbCache.inventory || []).find(i => i.id === body.itemId);
+        if (!item) return sendJson(res, 404, { error: 'Inventory item not found' });
+        const opening = Number(body.openingStock);
+        if (!Number.isFinite(opening) || opening < 0) {
+          return sendJson(res, 400, { error: 'Valid non-negative openingStock required' });
+        }
+        item.openingStock = opening;
+        saveDatabase();
+        return sendJson(res, 200, { success: true, item, message: `Updated opening stock for ${item.name} to ${opening} ${item.unit}` });
+      }
+
+      // 10c. Site-Wise Extra Labour & Extra Misc Expenses
+      if (pathname === '/api/site-expenses') {
+        if (method === 'GET') {
+          let list = [...(dbCache.siteExpenses || [])];
+          if (parsedUrl.query.projectId && parsedUrl.query.projectId !== 'all') {
+            list = list.filter(e => e.projectId === parsedUrl.query.projectId);
+          }
+          if (parsedUrl.query.expenseType && parsedUrl.query.expenseType !== 'all') {
+            list = list.filter(e => e.expenseType === parsedUrl.query.expenseType);
+          }
+          list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+          const extraLabourTotal = list.filter(e => e.expenseType === 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+          const extraMiscTotal = list.filter(e => e.expenseType !== 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+          return sendJson(res, 200, {
+            success: true,
+            expenses: list,
+            totals: {
+              extraLabourTotal: Math.round(extraLabourTotal),
+              extraMiscTotal: Math.round(extraMiscTotal),
+              grandTotal: Math.round(extraLabourTotal + extraMiscTotal)
+            }
+          });
+        }
+
+        if (method === 'POST') {
+          const body = await parseJsonBody(req);
+          if (!body.projectId || !body.title || Number(body.amount) <= 0) {
+            return sendJson(res, 400, { error: 'projectId, title, and positive amount are required' });
+          }
+          const proj = (dbCache.projects || []).find(p => p.id === body.projectId);
+          if (!proj) return sendJson(res, 404, { error: 'Site project not found' });
+
+          const entry = {
+            id: 'exp_' + crypto.randomBytes(4).toString('hex'),
+            date: body.date || new Date().toISOString().slice(0, 10),
+            projectId: body.projectId,
+            expenseType: body.expenseType || 'Extra Misc',
+            categoryDetail: body.categoryDetail || body.expenseType || 'Site Expense',
+            title: body.title.trim(),
+            workerCount: Number(body.workerCount) || 0,
+            ratePerWorker: Number(body.ratePerWorker) || 0,
+            amount: Math.round(Number(body.amount)),
+            paymentMode: body.paymentMode || 'Cash',
+            paidTo: body.paidTo || '',
+            receiptNo: body.receiptNo || ('EXP-' + Math.floor(1000 + Math.random() * 9000)),
+            remarks: body.remarks || '',
+            recordedBy: currentSession.user || 'Director',
+            createdAt: new Date().toISOString()
+          };
+          dbCache.siteExpenses = dbCache.siteExpenses || [];
+          dbCache.siteExpenses.unshift(entry);
+          saveDatabase();
+          return sendJson(res, 201, { success: true, expense: entry, message: `Saved ${entry.expenseType} (₹ ${entry.amount.toLocaleString('en-IN')}) for ${proj.code}` });
+        }
+      }
+
+      if (pathname.startsWith('/api/site-expenses/') && method === 'DELETE') {
+        const expId = pathname.replace('/api/site-expenses/', '');
+        const idx = (dbCache.siteExpenses || []).findIndex(e => e.id === expId);
+        if (idx === -1) return sendJson(res, 404, { error: 'Site expense not found' });
+        dbCache.siteExpenses.splice(idx, 1);
+        saveDatabase();
+        return sendJson(res, 200, { success: true, message: 'Site expense deleted' });
+      }
+
+      // 10d. Cash Flow & Site Expense Aggregation
+      if (pathname === '/api/cash-flow') {
+        if (method === 'GET') {
+          const result = computeSiteExpensesAndCashFlow(dbCache, {
+            projectId: parsedUrl.query.projectId || 'all',
+            fromDate: parsedUrl.query.from || '',
+            toDate: parsedUrl.query.to || ''
+          });
+          return sendJson(res, 200, { success: true, ...result });
+        }
+
+        if (method === 'POST') {
+          const body = await parseJsonBody(req);
+          if (!body.description || Number(body.amount) <= 0) {
+            return sendJson(res, 400, { error: 'Description and positive amount are required' });
+          }
+          const entry = {
+            id: 'cf_' + crypto.randomBytes(4).toString('hex'),
+            date: body.date || new Date().toISOString().slice(0, 10),
+            projectId: body.projectId || 'all',
+            flowType: body.flowType === 'INFLOW' ? 'INFLOW' : 'OUTFLOW',
+            category: body.category || (body.flowType === 'INFLOW' ? 'Cash Receipt' : 'Direct Outflow'),
+            description: body.description.trim(),
+            partyName: body.partyName || '',
+            amount: Math.round(Number(body.amount)),
+            paymentMode: body.paymentMode || 'Cash',
+            refNo: body.refNo || ('CF-' + Math.floor(1000 + Math.random() * 9000)),
+            recordedBy: currentSession.user || 'Director',
+            createdAt: new Date().toISOString()
+          };
+          dbCache.cashFlowEntries = dbCache.cashFlowEntries || [];
+          dbCache.cashFlowEntries.unshift(entry);
+          saveDatabase();
+          return sendJson(res, 201, { success: true, entry, message: `Logged ${entry.flowType} of ₹ ${entry.amount.toLocaleString('en-IN')}` });
+        }
+      }
+
+      if (pathname.startsWith('/api/cash-flow/') && method === 'DELETE') {
+        const cfId = pathname.replace('/api/cash-flow/', '');
+        const idx = (dbCache.cashFlowEntries || []).findIndex(c => c.id === cfId);
+        if (idx === -1) return sendJson(res, 404, { error: 'Cash flow entry not found' });
+        dbCache.cashFlowEntries.splice(idx, 1);
+        saveDatabase();
+        return sendJson(res, 200, { success: true, message: 'Cash flow entry removed' });
       }
 
       // 11. Settings update
@@ -2340,6 +2860,59 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': `attachment; filename="geo_attendance_report_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
+          });
+          return res.end(csv);
+        }
+
+        if (type === 'stock-ledger') {
+          const ledger = computeStockLedger(dbCache, {
+            projectId: parsedUrl.query.projectId || 'all',
+            division: parsedUrl.query.division || 'all',
+            fromDate: parsedUrl.query.from || '',
+            toDate: parsedUrl.query.to || ''
+          });
+          csv = 'Site/Godown,Location Type,Material Division,Category,Item Name,Unit,Opening Stock,Inward (+),Transfer In (+),Dealing/Issued (-),Transfer Out (-),Closing Stock,Unit Rate,Closing Value\n';
+          ledger.rows.forEach(r => {
+            csv += `"${r.projectName}","${r.isGodown ? 'Godown' : 'Site'}","${r.division}","${r.category}","${r.name}","${r.unit}",${r.openingStock},${r.inwardQty},${r.transferInQty},${r.dealingQty},${r.transferOutQty},${r.closingStock},${r.unitRate},${r.closingValue}\n`;
+          });
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="stock_ledger_opening_closing_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
+          });
+          return res.end(csv);
+        }
+
+        if (type === 'site-expenses') {
+          const list = [...(dbCache.siteExpenses || [])];
+          csv = 'Date,Site Name,Expense Type,Category,Title,Workers,Rate/Worker,Amount,Payment Mode,Paid To,Receipt No,Remarks\n';
+          list.forEach(e => {
+            const p = (dbCache.projects || []).find(pr => pr.id === e.projectId);
+            csv += `"${e.date}","${p ? p.name : e.projectId}","${e.expenseType}","${e.categoryDetail || ''}","${String(e.title || '').replace(/"/g, '""')}",${e.workerCount || 0},${e.ratePerWorker || 0},${e.amount || 0},"${e.paymentMode || ''}","${e.paidTo || ''}","${e.receiptNo || ''}","${String(e.remarks || '').replace(/"/g, '""')}"\n`;
+          });
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="site_extra_expenses_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
+          });
+          return res.end(csv);
+        }
+
+        if (type === 'cash-flow') {
+          const cf = computeSiteExpensesAndCashFlow(dbCache, {
+            projectId: parsedUrl.query.projectId || 'all',
+            fromDate: parsedUrl.query.from || '',
+            toDate: parsedUrl.query.to || ''
+          });
+          csv = 'Date,Flow Type,Site,Source,Category,Description,Party,Amount,Payment Mode,Ref No\n';
+          cf.events.forEach(e => {
+            const p = (dbCache.projects || []).find(pr => pr.id === e.projectId);
+            csv += `"${e.date}","${e.flowType}","${p ? p.name : (e.projectId === 'all' ? 'All Sites' : e.projectId)}","${e.source}","${e.category}","${String(e.description || '').replace(/"/g, '""')}","${e.partyName || ''}",${e.amount || 0},"${e.paymentMode || ''}","${e.refNo || ''}"\n`;
+          });
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="cash_flow_statement_${new Date().toISOString().split('T')[0]}.csv"`,
             ...SECURITY_HEADERS
           });
           return res.end(csv);

@@ -180,15 +180,21 @@
     <div class="modal-container">
       <div class="modal-header">
         <div class="modal-title">
-          <span>🔄 Inter-Site Material Transfer</span>
+          <span>🔄 Site &amp; Godown Stock Transfer</span>
         </div>
         <button class="modal-close-btn" onclick="closeModal('modal-transfer-stock')">✕</button>
       </div>
       <form onsubmit="submitTransferForm(event)">
         <div class="modal-body">
-          <p style="font-size:0.775rem;color:var(--text-muted);margin-bottom:0.85rem;">
-            Transfer materials seamlessly between sites (e.g. from Central Stockyard to an active tower). Stock levels update automatically at both locations.
+          <p style="font-size:0.775rem;color:var(--text-muted);margin-bottom:0.65rem;">
+            Move materials seamlessly from <strong>Central Godown ➜ Site</strong>, <strong>Site ➜ Site</strong>, or return surplus stock from <strong>Site ➜ Central Godown</strong>.
           </p>
+
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+            <button type="button" class="btn btn-xs btn-outline" onclick="presetTransferDirection('godown-to-site')">🏭 Godown ➜ Site</button>
+            <button type="button" class="btn btn-xs btn-outline" onclick="presetTransferDirection('site-to-site')">🏗️ Site ➜ Site</button>
+            <button type="button" class="btn btn-xs btn-outline" onclick="presetTransferDirection('site-to-godown')">↩️ Site ➜ Godown</button>
+          </div>
 
           <div class="form-group">
             <label class="form-label">Select Source Material & Site <span class="req">*</span></label>
@@ -319,21 +325,32 @@
     <div class="modal-container">
       <div class="modal-header">
         <div class="modal-title">
-          <span>📤 Issue / Consume Stock on Site</span>
+          <span>📤 Stock Dealing / Issue on Site</span>
         </div>
         <button class="modal-close-btn" onclick="closeModal('modal-quick-outward')">✕</button>
       </div>
       <form onsubmit="submitOutwardForm(event)">
         <div class="modal-body">
           <p style="font-size:0.775rem;color:var(--text-muted);margin-bottom:0.85rem;">
-            Record materials issued from site store for day-to-day construction execution (concreting, brickwork, plastering).
+            Record stock dealing: day-to-day site consumption, subcontractor allotment, damage/wastage write-off, or party/godown dealing.
           </p>
 
-          <div class="form-group">
-            <label class="form-label">Select Material <span class="req">*</span></label>
-            <select id="outward-item-select" class="form-control" required>
-              <!-- Populated via JS -->
-            </select>
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Select Material <span class="req">*</span></label>
+              <select id="outward-item-select" class="form-control" required>
+                <!-- Populated via JS -->
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Dealing / Issue Type <span class="req">*</span></label>
+              <select id="outward-deal-type" class="form-control">
+                <option value="Site Consumption">Site Consumption / Work Execution</option>
+                <option value="Subcontractor / Party Dealing">Subcontractor / Party Dealing</option>
+                <option value="Godown / Vendor Return">Godown / Vendor Return</option>
+                <option value="Wastage / Damage">Wastage / Breakage</option>
+              </select>
+            </div>
           </div>
 
           <div class="form-grid">
@@ -394,16 +411,28 @@
 
           <div class="form-grid-3">
             <div class="form-group">
-              <label class="form-label">Trade Category <span class="req">*</span></label>
-              <select id="item-category" class="form-control" required>
+              <label class="form-label">Material Division <span class="req">*</span></label>
+              <select id="item-division" class="form-control" required>
+                <option value="Civil Items">Civil Items</option>
+                <option value="Plumbing">Plumbing</option>
+                <option value="Electrical">Electrical</option>
+                <option value="Colours">Colours</option>
+                <option value="Hardware">Hardware</option>
+                <option value="CP & Sanitary">CP & Sanitary</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Trade Sub-Category <span class="req">*</span></label>
+              <select id="item-category" class="form-control" required onchange="syncItemDivisionFromCategory(this.value)">
                 <option value="Cement & Binding">Cement & Binding</option>
                 <option value="Steel & Structural">Steel & Structural</option>
                 <option value="Masonry & Bricks">Masonry & Bricks</option>
                 <option value="Aggregates & Sand">Aggregates & Sand</option>
-                <option value="Plumbing & Sanitary">Plumbing & Sanitary</option>
+                <option value="Plumbing">Plumbing (Pipes & Tanks)</option>
+                <option value="CP & Sanitary">CP & Sanitary (Taps, Basins, WC)</option>
                 <option value="Electrical & Wiring">Electrical & Wiring</option>
                 <option value="Tiles & Flooring">Tiles & Flooring</option>
-                <option value="Paints & Waterproofing">Paints & Waterproofing</option>
+                <option value="Paints & Waterproofing">Paints & Waterproofing / Colours</option>
                 <option value="Lumber & Formwork">Lumber & Formwork</option>
                 <option value="Tools & Hardware">Tools & Hardware</option>
               </select>
@@ -418,31 +447,38 @@
                 <option value="Cu.m">Cu.m (RMC Concrete, Blocks)</option>
                 <option value="Cu.ft">Cu.ft</option>
                 <option value="1000 Pcs">1000 Pcs (Bricks)</option>
-                <option value="Pieces/Nos">Pieces/Nos (Pipes, Tiles, MCB)</option>
+                <option value="Pieces/Nos">Pieces/Nos (Pipes, Tiles, MCB, CP)</option>
                 <option value="Litres">Litres (Paint, Waterproofing)</option>
                 <option value="Bundles">Bundles (Wires, Binding Wire)</option>
                 <option value="Meters">Meters</option>
                 <option value="Sq.ft">Sq.ft</option>
               </select>
             </div>
-            <div class="form-group">
-              <label class="form-label">Material Code / SKU</label>
-              <input type="text" id="item-sku" class="form-control" placeholder="e.g. CEM-01">
-            </div>
           </div>
 
           <div class="form-grid-3">
             <div class="form-group">
-              <label class="form-label">Current Stock Quantity <span class="req">*</span></label>
+              <label class="form-label">Opening Stock Qty</label>
+              <input type="number" id="item-opening-stock" class="form-control" min="0" step="any" placeholder="Same as current if new">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Closing / Current Stock Qty <span class="req">*</span></label>
               <input type="number" id="item-quantity" class="form-control" min="0" step="any" required placeholder="0">
             </div>
             <div class="form-group">
               <label class="form-label">Low Stock Alert Level <span class="req">*</span></label>
               <input type="number" id="item-min-alert" class="form-control" min="0" step="any" required placeholder="10">
             </div>
+          </div>
+
+          <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">Storage Location in Site</label>
-              <input type="text" id="item-location" class="form-control" placeholder="e.g. Shed 1, Ground Staging">
+              <label class="form-label">Material Code / SKU</label>
+              <input type="text" id="item-sku" class="form-control" placeholder="e.g. CEM-01">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Storage Location (Site Bay / Godown)</label>
+              <input type="text" id="item-location" class="form-control" placeholder="e.g. Shed 1, Godown Rack A">
             </div>
           </div>
 
@@ -1419,6 +1455,177 @@
       <div class="modal-footer">
         <button type="button" class="btn btn-sm" onclick="closeModal('modal-geo-attendance')">Close</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
+  <!-- MODAL: Add Site Extra Labour / Extra Misc Expense -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-add-site-expense">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🧾 Log Site Extra Labour / Misc Expense</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('modal-add-site-expense')">✕</button>
+      </div>
+      <form id="form-add-site-expense" onsubmit="submitSiteExpenseForm(event)">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Site / Godown <span class="req">*</span></label>
+              <select id="exp-project-id" class="form-control project-selector-dropdown" required></select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Expense Type <span class="req">*</span></label>
+              <select id="exp-type" class="form-control" required onchange="toggleExtraLabourCalculator(this.value)">
+                <option value="Extra Labour">👷 Extra Labour Expense</option>
+                <option value="Extra Misc">🧾 Extra Misc Expense (Fuel/Tea/Rent)</option>
+                <option value="Transport / Unloading">🚚 Transport / Unloading Cartage</option>
+                <option value="Machinery / Rent">⚙️ Machinery / Shuttering Hire</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Expense Title / Description <span class="req">*</span></label>
+            <input type="text" id="exp-title" class="form-control" required placeholder="e.g. 6 Extra Night-Shift Concrete Helpers or Mixer Diesel">
+          </div>
+
+          <div id="extra-labour-calc-box" class="form-grid-3" style="background:var(--bg-subtle);padding:0.65rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:0.65rem;">
+            <div class="form-group">
+              <label class="form-label">Extra Workers Count</label>
+              <input type="number" id="exp-worker-count" class="form-control" min="0" value="0" oninput="recalcExtraLabourAmount()">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Rate per Worker (₹)</label>
+              <input type="number" id="exp-worker-rate" class="form-control" min="0" value="600" oninput="recalcExtraLabourAmount()">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Expense Date <span class="req">*</span></label>
+              <input type="date" id="exp-date" class="form-control" required>
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label class="form-label">Total Amount (₹) <span class="req">*</span></label>
+              <input type="number" id="exp-amount" class="form-control" required min="1" step="any" placeholder="e.g. 3600">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payment Mode</label>
+              <select id="exp-mode" class="form-control">
+                <option value="Cash">Cash</option>
+                <option value="UPI">UPI / GPay</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Voucher / Slip #</label>
+              <input type="text" id="exp-receipt" class="form-control" placeholder="e.g. EL-209">
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Paid To / Party</label>
+              <input type="text" id="exp-paid-to" class="form-control" placeholder="e.g. Gang Leader / Vendor">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Remarks</label>
+              <input type="text" id="exp-remarks" class="form-control" placeholder="Work scope or note">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm" onclick="closeModal('modal-add-site-expense')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Site Expense</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
+  <!-- MODAL: Add Direct Cash Flow Inflow / Outflow -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-add-cashflow">
+    <div class="modal-container">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>💸 Log Cash Flow Entry (Inflow / Outflow)</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('modal-add-cashflow')">✕</button>
+      </div>
+      <form id="form-add-cashflow" onsubmit="submitCashFlowForm(event)">
+        <div class="modal-body">
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label class="form-label">Flow Type <span class="req">*</span></label>
+              <select id="cf-flow-type" class="form-control" required>
+                <option value="INFLOW">🟢 Cash Inflow (+ Receipt)</option>
+                <option value="OUTFLOW">🔴 Cash Outflow (- Payment)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Site / Scope <span class="req">*</span></label>
+              <select id="cf-project-id" class="form-control">
+                <option value="all">🏢 All Sites / Head Office</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Date <span class="req">*</span></label>
+              <input type="date" id="cf-date" class="form-control" required>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Category <span class="req">*</span></label>
+              <select id="cf-category" class="form-control" required>
+                <option value="Director Capital / Working Fund">Director Capital / Working Fund</option>
+                <option value="Client Advance / Flat Receipt">Client Advance / Flat Receipt</option>
+                <option value="Scrap / Material Sale Dealing">Scrap / Material Sale Dealing</option>
+                <option value="Site Material Cash Purchase">Site Material Cash Purchase</option>
+                <option value="Petty Cash Imprest Transfer">Petty Cash Imprest Transfer</option>
+                <option value="Office / Regulatory Overhead">Office / Regulatory Overhead</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Amount (₹) <span class="req">*</span></label>
+              <input type="number" id="cf-amount" class="form-control" required min="1" step="any" placeholder="e.g. 50000">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Description <span class="req">*</span></label>
+            <input type="text" id="cf-description" class="form-control" required placeholder="e.g. Received booking cheque or Cash purchase of clamps">
+          </div>
+
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label class="form-label">Party / Counterparty</label>
+              <input type="text" id="cf-party" class="form-control" placeholder="e.g. Client / Vendor">
+            </div>
+            <div class="form-group">
+              <label class="form-label">Payment Mode</label>
+              <select id="cf-mode" class="form-control">
+                <option value="Cash">Cash</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+                <option value="UPI">UPI</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Ref / Cheque #</label>
+              <input type="text" id="cf-ref" class="form-control" placeholder="e.g. NEFT-881">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm" onclick="closeModal('modal-add-cashflow')">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Cash Entry</button>
+        </div>
+      </form>
     </div>
   </div>
 

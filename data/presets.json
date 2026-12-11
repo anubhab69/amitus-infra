@@ -7,7 +7,8 @@
     "defaultRate": 340,
     "defaultMinAlert": 100,
     "description": "50 kg Portland Pozzolana Cement for structural columns & slabs",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_cem_acc",
@@ -17,7 +18,8 @@
     "defaultRate": 335,
     "defaultMinAlert": 80,
     "description": "Premium water-repellent cement for foundations and plastering",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_stl_tata_10",
@@ -27,7 +29,8 @@
     "defaultRate": 62500,
     "defaultMinAlert": 3,
     "description": "High ductility earthquake-resistant steel for beam reinforcement",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_stl_tata_12",
@@ -37,7 +40,8 @@
     "defaultRate": 61800,
     "defaultMinAlert": 5,
     "description": "Primary structural reinforcement rebars for heavy loads",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_stl_jindal_16",
@@ -47,7 +51,8 @@
     "defaultRate": 60500,
     "defaultMinAlert": 4,
     "description": "Heavy core pillar and raft foundation reinforcement bars",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_stl_binding_wire",
@@ -57,7 +62,8 @@
     "defaultRate": 3400,
     "defaultMinAlert": 5,
     "description": "Annealed tying wire for bar benders and reinforcement cage binding",
-    "popular": false
+    "popular": false,
+    "division": "Electrical"
   },
   {
     "id": "pre_brk_red_clay",
@@ -67,7 +73,8 @@
     "defaultRate": 8200,
     "defaultMinAlert": 5,
     "description": "Heavy load-bearing kiln burnt red bricks 9x4x3 inch",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_brk_flyash",
@@ -77,7 +84,8 @@
     "defaultRate": 5600,
     "defaultMinAlert": 8,
     "description": "Eco-friendly uniform cement-fly ash bricks with low mortar consumption",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_brk_aac",
@@ -87,7 +95,8 @@
     "defaultRate": 2750,
     "defaultMinAlert": 10,
     "description": "Thermal insulating, lightweight partition blocks for multi-storey towers",
-    "popular": true
+    "popular": true,
+    "division": "Hardware"
   },
   {
     "id": "pre_agg_river_sand",
@@ -97,7 +106,8 @@
     "defaultRate": 7600,
     "defaultMinAlert": 3,
     "description": "High purity river sand for plastering and fine concrete finishes",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_agg_msand",
@@ -107,7 +117,8 @@
     "defaultRate": 4600,
     "defaultMinAlert": 4,
     "description": "Engineered crushed stone sand for structural concrete casting",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_agg_blue_20mm",
@@ -117,7 +128,8 @@
     "defaultRate": 3700,
     "defaultMinAlert": 5,
     "description": "Coarse aggregate for RCC slab, beam, and column mix",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_agg_blue_10mm",
@@ -127,7 +139,8 @@
     "defaultRate": 3900,
     "defaultMinAlert": 4,
     "description": "Fine aggregate filler for dense void-free RCC concrete mix",
-    "popular": false
+    "popular": false,
+    "division": "Civil Items"
   },
   {
     "id": "pre_rmc_m25",
@@ -137,7 +150,8 @@
     "defaultRate": 4250,
     "defaultMinAlert": 15,
     "description": "Transit mixer delivered design mix concrete for fast slab casting",
-    "popular": false
+    "popular": false,
+    "division": "Civil Items"
   },
   {
     "id": "pre_pnt_asian_apex",
@@ -147,7 +161,8 @@
     "defaultRate": 230,
     "defaultMinAlert": 100,
     "description": "Exterior emulsion with silicone additives to resist UV & algae",
-    "popular": true
+    "popular": true,
+    "division": "Colours"
   },
   {
     "id": "pre_pnt_asian_royale",
@@ -157,7 +172,8 @@
     "defaultRate": 355,
     "defaultMinAlert": 60,
     "description": "Ultra-smooth washable teflon interior wall finish",
-    "popular": false
+    "popular": false,
+    "division": "Colours"
   },
   {
     "id": "pre_pnt_waterproofing",
@@ -167,7 +183,8 @@
     "defaultRate": 110,
     "defaultMinAlert": 80,
     "description": "Liquid water-reducing and waterproofing admixture for all concrete",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_plm_astral_cpvc",
@@ -177,7 +194,8 @@
     "defaultRate": 265,
     "defaultMinAlert": 40,
     "description": "Hot & cold potable water distribution pipe, lead free",
-    "popular": true
+    "popular": true,
+    "division": "Plumbing"
   },
   {
     "id": "pre_plm_supreme_pvc",
@@ -187,7 +205,8 @@
     "defaultRate": 490,
     "defaultMinAlert": 25,
     "description": "Heavy duty soil and rainwater drainage vertical stack pipe",
-    "popular": true
+    "popular": true,
+    "division": "Plumbing"
   },
   {
     "id": "pre_ele_finolex_25",
@@ -197,7 +216,8 @@
     "defaultRate": 2350,
     "defaultMinAlert": 10,
     "description": "Fire resistant low smoke electrolytic copper house wire for power sockets",
-    "popular": true
+    "popular": true,
+    "division": "Electrical"
   },
   {
     "id": "pre_ele_polycab_40",
@@ -207,7 +227,8 @@
     "defaultRate": 3550,
     "defaultMinAlert": 6,
     "description": "Heavy load wiring for air conditioner and geyser circuits",
-    "popular": false
+    "popular": false,
+    "division": "Electrical"
   },
   {
     "id": "pre_ele_schneider_mcb",
@@ -217,7 +238,8 @@
     "defaultRate": 520,
     "defaultMinAlert": 15,
     "description": "Double pole miniature circuit breaker for distribution boards",
-    "popular": false
+    "popular": false,
+    "division": "Electrical"
   },
   {
     "id": "pre_til_kajaria_vitrified",
@@ -227,7 +249,8 @@
     "defaultRate": 610,
     "defaultMinAlert": 50,
     "description": "High gloss vitrified living and bedroom floor tiles (15.5 sq.ft/box)",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_ply_marine_18",
@@ -237,7 +260,8 @@
     "defaultRate": 2050,
     "defaultMinAlert": 20,
     "description": "Boiling water proof shuttering and interior joinery grade plywood",
-    "popular": true
+    "popular": true,
+    "division": "Civil Items"
   },
   {
     "id": "pre_frm_scaffold_pipe",
@@ -247,7 +271,8 @@
     "defaultRate": 1550,
     "defaultMinAlert": 30,
     "description": "Heavy duty exterior facade scaffolding and staging steel tube",
-    "popular": false
+    "popular": false,
+    "division": "Plumbing"
   },
   {
     "id": "pre_hrd_safety_kit",
@@ -257,6 +282,47 @@
     "defaultRate": 2800,
     "defaultMinAlert": 5,
     "description": "ISI certified industrial hard hats and reflective safety jackets",
-    "popular": true
+    "popular": true,
+    "division": "Hardware"
+  },
+  {
+    "id": "pre_cps_jaquar_mixer",
+    "name": "Jaquar Florentine Single Lever Wall Mixer (CP)",
+    "category": "CP & Sanitary",
+    "division": "CP & Sanitary",
+    "unit": "Pieces/Nos",
+    "defaultRate": 4850,
+    "defaultMinAlert": 8,
+    "description": "Heavy chrome-plated brass wall mixer with telephonic shower provision"
+  },
+  {
+    "id": "pre_cps_hindware_wc",
+    "name": "Hindware Rimless Wall-Hung WC + Concealed Tank",
+    "category": "CP & Sanitary",
+    "division": "CP & Sanitary",
+    "unit": "Pieces/Nos",
+    "defaultRate": 11200,
+    "defaultMinAlert": 6,
+    "description": "Soft-close UF seat cover wall-hung commode with Geberit/Hindware concealed cistern"
+  },
+  {
+    "id": "pre_cps_basin_pillar",
+    "name": "Cera Table-Top Wash Basin + Jaquar CP Pillar Cock",
+    "category": "CP & Sanitary",
+    "division": "CP & Sanitary",
+    "unit": "Pieces/Nos",
+    "defaultRate": 3650,
+    "defaultMinAlert": 8,
+    "description": "Ceramic wash basin combo with chrome-plated quarter-turn brass pillar tap"
+  },
+  {
+    "id": "pre_hrd_door_mortise",
+    "name": "Godrej SS 304 Mortise Door Lock & 4-Inch Hinges Set",
+    "category": "Tools & Hardware",
+    "division": "Hardware",
+    "unit": "Pieces/Nos",
+    "defaultRate": 1450,
+    "defaultMinAlert": 15,
+    "description": "Stainless steel main/bedroom door handle lock set with heavy ball-bearing hinges"
   }
 ]

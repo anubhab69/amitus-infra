@@ -32,6 +32,18 @@ const state = {
   vendorBills: [],
   attendance: [],
   sitePhotos: [],
+  siteExpenses: [],
+  cashFlowEntries: [],
+  cashFlowSummary: {},
+  cashFlowData: null,
+  stockLedgerData: null,
+  stockRegisterFrom: '',
+  stockRegisterTo: '',
+  stockRegisterDivision: 'all',
+  cashFlowFilterType: 'all',
+  expenseFilterType: 'all',
+  cashFlowFrom: '',
+  cashFlowTo: '',
   selectedHaziraDate: new Date().toISOString().slice(0, 10),
   haziraWageFilter: 'all',
   haziraGeoFilter: 'all',
@@ -44,6 +56,7 @@ const state = {
   stats: {},
   activeTab: 'home',
   selectedProjectId: 'all',
+  filterDivision: 'all',
   filterCategory: 'all',
   filterStatus: 'all',
   searchQuery: '',
@@ -174,6 +187,43 @@ async function apiFetch(url, options = {}) {
   return res;
 }
 
+const MATERIAL_DIVISIONS = ['Civil Items', 'Plumbing', 'Electrical', 'Colours', 'Hardware', 'CP & Sanitary'];
+
+function getItemDivision(itemOrCategory, nameOpt = '') {
+  if (itemOrCategory && typeof itemOrCategory === 'object') {
+    if (itemOrCategory.division && MATERIAL_DIVISIONS.includes(itemOrCategory.division)) {
+      return itemOrCategory.division;
+    }
+    return getItemDivision(itemOrCategory.category, itemOrCategory.name);
+  }
+  const c = String(itemOrCategory || '').toLowerCase();
+  const n = String(nameOpt || '').toLowerCase();
+  if (c.includes('cp') || (c.includes('sanitary') && !n.includes('pipe')) || n.includes('mixer') || n.includes('basin') || n.includes('wc')) {
+    return n.includes('pipe') ? 'Plumbing' : 'CP & Sanitary';
+  }
+  if (c.includes('plumb') || n.includes('cpvc') || n.includes('upvc') || n.includes('pipe')) return 'Plumbing';
+  if (c.includes('elect') || n.includes('wire') || n.includes('mcb')) return 'Electrical';
+  if (c.includes('colour') || (c.includes('paint') && !n.includes('dr. fixit') && !n.includes('waterproof'))) return 'Colours';
+  if (c.includes('hardware') || n.includes('binding wire') || n.includes('safety') || n.includes('lock') || n.includes('hinge')) return 'Hardware';
+  return 'Civil Items';
+}
+
+function isGodownProject(proj) {
+  if (!proj) return false;
+  return Boolean(proj.isGodown || proj.id === 'proj_yard' || String(proj.type || '').toLowerCase().includes('godown') || String(proj.type || '').toLowerCase().includes('yard'));
+}
+
+function setDivisionFilter(div) {
+  state.filterDivision = div;
+  renderActiveTab();
+}
+
+function syncItemDivisionFromCategory(cat) {
+  const divSel = document.getElementById('item-division');
+  if (!divSel) return;
+  divSel.value = getItemDivision(cat, document.getElementById('item-name')?.value || '');
+}
+
 function getItemRate(item) {
   return Number(item?.unitRate ?? item?.subsidizedPrice ?? item?.standardPrice) || 0;
 }
@@ -213,10 +263,15 @@ async function loadData() {
     state.flats = data.flats || [];
     state.suppliers = data.suppliers || [];
     state.vendorBills = data.vendorBills || [];
+    state.siteExpenses = data.siteExpenses || [];
+    state.cashFlowEntries = data.cashFlowEntries || [];
+    state.cashFlowSummary = data.cashFlowSummary || {};
     state.attendance = data.attendance || [];
     state.sitePhotos = data.sitePhotos || [];
     state.presets = data.presets || [];
     state.stats = data.stats || {};
+    state.stockLedgerData = null;
+    state.cashFlowData = null;
 
     updateAuthHeaderUi();
     updateHeaderSelectors();
@@ -252,12 +307,23 @@ function updateHeaderSelectors() {
   projectDropdowns.forEach(select => {
     const selVal = select.value;
     select.innerHTML = `
-      <option value="" disabled ${!selVal ? 'selected' : ''}>Select Site Project...</option>
+      <option value="" disabled ${!selVal ? 'selected' : ''}>Select Site / Godown...</option>
       ${state.projects.map(p => `
-        <option value="${p.id}" ${p.id === selVal ? 'selected' : ''}>${p.name} (${p.code})</option>
+        <option value="${p.id}" ${p.id === selVal ? 'selected' : ''}>${isGodownProject(p) ? '🏭 GODOWN: ' : ''}${p.name} (${p.code})</option>
       `).join('')}
     `;
   });
+
+  const cfProjSelect = document.getElementById('cf-project-id');
+  if (cfProjSelect) {
+    const selVal = cfProjSelect.value || 'all';
+    cfProjSelect.innerHTML = `
+      <option value="all" ${selVal === 'all' ? 'selected' : ''}>🏢 All Sites / Head Office</option>
+      ${state.projects.map(p => `
+        <option value="${p.id}" ${p.id === selVal ? 'selected' : ''}>${isGodownProject(p) ? '🏭 ' : '📍 '}${p.name} (${p.code})</option>
+      `).join('')}
+    `;
+  }
 }
 
 // Open Dedicated Site Command Center Tab for a Specific Project
@@ -491,6 +557,9 @@ function renderActiveTab() {
   if (state.selectedProjectId !== 'all') {
     filteredItems = filteredItems.filter(i => i.projectId === state.selectedProjectId);
   }
+  if (state.filterDivision && state.filterDivision !== 'all') {
+    filteredItems = filteredItems.filter(i => getItemDivision(i) === state.filterDivision);
+  }
   if (state.filterCategory !== 'all') {
     filteredItems = filteredItems.filter(i => i.category === state.filterCategory);
   }
@@ -528,11 +597,17 @@ function renderActiveTab() {
     case 'inventory':
       renderInventoryTable(container, filteredItems);
       break;
+    case 'stock-register':
+      renderStockRegister(container);
+      break;
     case 'shortcuts':
       renderShortcutsCenter(container, filteredItems);
       break;
     case 'transactions':
       renderTransactions(container);
+      break;
+    case 'cash-flow':
+      renderCashFlowAndExpenses(container);
       break;
     case 'boq':
       renderBOQReport(container, filteredItems);
@@ -890,6 +965,7 @@ function renderDashboard(container, filteredItems) {
   `;
 }
 
+
 // 2. Sites & Projects Tab (All Sites Overview)
 function renderProjects(container) {
   container.innerHTML = `
@@ -1026,6 +1102,7 @@ function renderProjects(container) {
   `;
 }
 
+
 // --------------------------------------------------------------------
 // 3. DEDICATED SITE DETAIL COMMAND CENTER TAB (Complete Specific Project View)
 // --------------------------------------------------------------------
@@ -1073,6 +1150,11 @@ function renderSiteDetail(container) {
   const cleanPhone = (project.supervisorPhone || '').replace(/[^0-9]/g, '');
   const dailyWage = (Number(project.staffDeployed || 0) * Number(project.dailyWageRate || 650));
 
+  const siteExtraLabour = (state.siteExpenses || []).filter(e => e.projectId === project.id && e.expenseType === 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const siteExtraMisc = (state.siteExpenses || []).filter(e => e.projectId === project.id && e.expenseType !== 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+  const siteVendorPaid = (state.vendorBills || []).filter(b => b.projectId === project.id).reduce((s, b) => s + (Number(b.paidAmount) || 0), 0);
+  const siteTotalExpense = siteTotalPaid + siteVendorPaid + siteExtraLabour + siteExtraMisc;
+
   container.innerHTML = `
     <!-- Top Context & Action Bar for this Specific Site -->
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;flex-wrap:wrap;gap:0.65rem;">
@@ -1098,6 +1180,12 @@ function renderSiteDetail(container) {
           📤 Issue Material <span class="kbd">O</span>
         </button>
         ${state.auth?.role === 'director' ? `
+          <button class="btn btn-sm btn-secondary" onclick="openSiteExpenseModal('${project.id}')">
+            🧾 + Extra Labour / Misc
+          </button>
+          <button class="btn btn-sm" onclick="switchTab('stock-register')">
+            📒 Site Opening/Closing
+          </button>
           <button class="btn btn-sm" onclick="printSiteBOQ('${project.id}')">
             🖨️ Print BOQ
           </button>
@@ -1165,6 +1253,40 @@ function renderSiteDetail(container) {
         </div>
       </div>
     </div>
+
+    ${state.auth?.role === 'director' ? `
+      <div class="content-card" style="margin-bottom:1.1rem;padding:0.85rem 1rem;background:var(--bg-subtle);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+          <div style="display:flex;gap:1.5rem;flex-wrap:wrap;font-size:0.82rem;">
+            <div>
+              <span style="color:var(--text-muted);">Regular Payroll Paid:</span>
+              <strong style="margin-left:0.3rem;">${formatCurrency(siteTotalPaid)}</strong>
+            </div>
+            <div>
+              <span style="color:var(--text-muted);">Supplier Bills Paid:</span>
+              <strong style="margin-left:0.3rem;">${formatCurrency(siteVendorPaid)}</strong>
+            </div>
+            <div>
+              <span style="color:var(--text-muted);">Extra Labour:</span>
+              <strong style="color:var(--warning);margin-left:0.3rem;">${formatCurrency(siteExtraLabour)}</strong>
+            </div>
+            <div>
+              <span style="color:var(--text-muted);">Extra Misc:</span>
+              <strong style="color:var(--info);margin-left:0.3rem;">${formatCurrency(siteExtraMisc)}</strong>
+            </div>
+            <div>
+              <span style="color:var(--text-muted);">Total Site Expense:</span>
+              <strong style="color:var(--danger);margin-left:0.3rem;">${formatCurrency(siteTotalExpense)}</strong>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.4rem;">
+            <button class="btn btn-xs btn-outline" onclick="openSiteExpenseModal('${project.id}', 'Extra Labour')">+ Extra Labour</button>
+            <button class="btn btn-xs btn-outline" onclick="openSiteExpenseModal('${project.id}', 'Extra Misc')">+ Extra Misc</button>
+            <button class="btn btn-xs btn-primary" onclick="switchTab('cash-flow')">💸 Full Site Cash Flow</button>
+          </div>
+        </div>
+      </div>
+    ` : ''}
 
     <!-- Project Civil Progress, Workforce & Supervisor Hub -->
     <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:0.85rem;margin-bottom:1.25rem;">
@@ -1517,6 +1639,7 @@ function renderSiteDetail(container) {
   `;
 }
 
+
 function onSiteSearchInput(val) {
   state.siteSearchQuery = val.toLowerCase().trim();
   renderActiveTab();
@@ -1557,6 +1680,16 @@ function renderInventoryTable(container, filteredItems) {
 
   container.innerHTML = `
     <div class="content-card">
+      <!-- 6 Canonical Material Divisions Quick Filter Bar -->
+      <div style="padding:0.75rem 1.15rem;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;background:var(--bg-subtle);">
+        <span style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-right:0.25rem;">Material Divisions:</span>
+        <button class="btn btn-xs ${(!state.filterDivision || state.filterDivision === 'all') ? 'btn-primary' : 'btn-outline'}" onclick="setDivisionFilter('all')">All Divisions</button>
+        ${MATERIAL_DIVISIONS.map(div => `
+          <button class="btn btn-xs ${state.filterDivision === div ? 'btn-primary' : 'btn-outline'}" onclick="setDivisionFilter('${div}')">${div}</button>
+        `).join('')}
+        <button class="btn btn-xs btn-secondary" style="margin-left:auto;" onclick="switchTab('stock-register')">📒 Opening / Closing Stock Register →</button>
+      </div>
+
       <div class="filter-toolbar">
         <div class="search-input-wrap">
           <span class="search-icon-pos">🔍</span>
@@ -1565,12 +1698,14 @@ function renderInventoryTable(container, filteredItems) {
 
         <div class="filter-selects-group">
           <select id="filter-category-select">
-            <option value="all" ${state.filterCategory === 'all' ? 'selected' : ''}>All Categories</option>
+            <option value="all" ${state.filterCategory === 'all' ? 'selected' : ''}>All Sub-Categories</option>
             <option value="Cement & Binding" ${state.filterCategory === 'Cement & Binding' ? 'selected' : ''}>Cement & Binding</option>
             <option value="Steel & Structural" ${state.filterCategory === 'Steel & Structural' ? 'selected' : ''}>Steel & Structural</option>
             <option value="Masonry & Bricks" ${state.filterCategory === 'Masonry & Bricks' ? 'selected' : ''}>Masonry & Bricks</option>
             <option value="Aggregates & Sand" ${state.filterCategory === 'Aggregates & Sand' ? 'selected' : ''}>Aggregates & Sand</option>
+            <option value="Plumbing" ${state.filterCategory === 'Plumbing' ? 'selected' : ''}>Plumbing</option>
             <option value="Plumbing & Sanitary" ${state.filterCategory === 'Plumbing & Sanitary' ? 'selected' : ''}>Plumbing & Sanitary</option>
+            <option value="CP & Sanitary" ${state.filterCategory === 'CP & Sanitary' ? 'selected' : ''}>CP & Sanitary</option>
             <option value="Electrical & Wiring" ${state.filterCategory === 'Electrical & Wiring' ? 'selected' : ''}>Electrical & Wiring</option>
             <option value="Tiles & Flooring" ${state.filterCategory === 'Tiles & Flooring' ? 'selected' : ''}>Tiles & Flooring</option>
             <option value="Paints & Waterproofing" ${state.filterCategory === 'Paints & Waterproofing' ? 'selected' : ''}>Paints & Waterproofing</option>
@@ -1601,10 +1736,10 @@ function renderInventoryTable(container, filteredItems) {
       <div style="background:var(--bg-subtle);padding:0.6rem 1.15rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;border-bottom:1px solid var(--border);font-size:0.775rem;">
         <div>
           Showing <strong>${filteredItems.length}</strong> items
-          ${state.selectedProjectId !== 'all' ? ` for <strong>${state.projects.find(p => p.id === state.selectedProjectId)?.name}</strong>` : ' across all sites'}
+          ${state.selectedProjectId !== 'all' ? ` for <strong>${state.projects.find(p => p.id === state.selectedProjectId)?.name}</strong>` : ' across all sites & godown'}
         </div>
         <div style="display:flex;gap:1.25rem;">
-          <div>Total Stock Valuation: <strong style="color:var(--primary);">${formatCurrency(totalSum)}</strong></div>
+          <div>Closing Stock Valuation: <strong style="color:var(--primary);">${formatCurrency(totalSum)}</strong></div>
           <div style="color:${lowCount > 0 ? 'var(--warning)' : 'var(--success)'};">Low Stock Alerts: <strong>${lowCount}</strong></div>
         </div>
       </div>
@@ -1614,13 +1749,13 @@ function renderInventoryTable(container, filteredItems) {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Material & Code</th>
-              <th>Site Project</th>
-              <th>Category</th>
-              <th>Available Stock</th>
+              <th>Material &amp; Code</th>
+              <th>Site / Godown</th>
+              <th>Division &amp; Category</th>
+              <th>Closing Stock (Open)</th>
               <th>Unit Rate</th>
-              <th>Total Value</th>
-              <th>Delivery Status</th>
+              <th>Closing Value</th>
+              <th>Status</th>
               <th>1-Click Shortcuts</th>
               <th>Actions</th>
             </tr>
@@ -1642,6 +1777,8 @@ function renderInventoryTable(container, filteredItems) {
               const isOut = item.quantity <= 0;
               const rate = getItemRate(item);
               const itemVal = (Number(item.quantity) || 0) * rate;
+              const div = getItemDivision(item);
+              const opening = item.openingStock !== undefined ? item.openingStock : item.quantity;
 
               return `
                 <tr>
@@ -1655,7 +1792,7 @@ function renderInventoryTable(container, filteredItems) {
 
                   <td>
                     <span class="project-code-tag" style="cursor:pointer;" onclick="openSiteDetail('${item.projectId}')" title="Click to open site command center">
-                      📍 ${proj?.code || 'SITE'}
+                      ${isGodownProject(proj) ? '🏭 GODOWN' : '📍'} ${proj?.code || 'SITE'}
                     </span>
                     <div class="cell-sub" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
                       ${proj?.name || item.projectId}
@@ -1663,14 +1800,15 @@ function renderInventoryTable(container, filteredItems) {
                   </td>
 
                   <td>
-                    <span class="badge badge-neutral">${item.category}</span>
+                    <span class="badge badge-info" style="font-size:0.7rem;">${div}</span>
+                    <div class="cell-sub">${item.category}</div>
                   </td>
 
                   <td>
                     <span class="badge ${isOut ? 'badge-danger' : (isLow ? 'badge-warning' : 'badge-neutral')}" style="font-weight:700;">
                       ${formatQty(item.quantity)} ${item.unit}
                     </span>
-                    ${isLow ? `<div class="cell-sub" style="color:var(--danger);">Min: ${item.minStockAlert}</div>` : ''}
+                    <div class="cell-sub">Open: ${formatQty(opening)} ${isLow ? `• <span style="color:var(--danger);">Min: ${item.minStockAlert}</span>` : ''}</div>
                   </td>
 
                   <td>
@@ -1697,8 +1835,9 @@ function renderInventoryTable(container, filteredItems) {
 
                   <td>
                     <div style="display:flex;gap:0.25rem;">
+                      <button class="btn btn-sm" title="Deal / Issue Stock" onclick="openDealStockForItem('${item.id}')">📤</button>
+                      <button class="btn btn-sm" title="Transfer Site / Godown" onclick="openTransferModalForItem('${item.id}')">🔄</button>
                       <button class="btn btn-sm" title="Edit" onclick="editItemModal('${item.id}')">✏️</button>
-                      <button class="btn btn-sm" title="Transfer" onclick="openTransferModalForItem('${item.id}')">🔄</button>
                       ${state.auth?.role === 'director' ? `<button class="btn btn-danger btn-sm" title="Delete" onclick="deleteItem('${item.id}')">🗑️</button>` : ''}
                     </div>
                   </td>
@@ -1848,6 +1987,7 @@ function renderShortcutsCenter(container, filteredItems) {
   `;
 }
 
+
 // 6. Transactions & Delivery Slips Tab
 function renderTransactions(container) {
   container.innerHTML = `
@@ -1944,6 +2084,801 @@ function renderTransactions(container) {
     </div>
 
   `;
+}
+
+// ====================================================
+// 6b. STOCK REGISTER (OPENING, DEALING, GODOWN/SITE TRANSFER & CLOSING STOCK)
+// ====================================================
+function computeLocalStockRegisterRows() {
+  const projFilter = state.selectedProjectId || 'all';
+  const divFilter = state.stockRegisterDivision || 'all';
+  const fromKey = state.stockRegisterFrom || '';
+  const toKey = state.stockRegisterTo || '';
+  const allTx = state.transactions || [];
+
+  return (state.inventory || [])
+    .filter(i => projFilter === 'all' || i.projectId === projFilter)
+    .map(item => {
+      const div = getItemDivision(item);
+      const rate = getItemRate(item);
+      const currentQty = Number(item.quantity) || 0;
+      const proj = state.projects.find(p => p.id === item.projectId);
+
+      const matchingTx = allTx.filter(tx => {
+        if (tx.itemId === item.id) return true;
+        if (tx.type === 'TRANSFER' && tx.toItemId === item.id) return true;
+        if (tx.type === 'TRANSFER' && !tx.toItemId && tx.toProjectId === item.projectId &&
+            String(tx.itemName || '').toLowerCase() === String(item.name || '').toLowerCase()) {
+          return true;
+        }
+        return false;
+      });
+
+      let afterToDelta = 0;
+      let inwardQty = 0;
+      let dealingQty = 0;
+      let transferInQty = 0;
+      let transferOutQty = 0;
+
+      matchingTx.forEach(tx => {
+        const txDay = String(tx.date || '').slice(0, 10);
+        const q = Number(tx.quantity) || 0;
+        let delta = 0;
+        let kind = 'none';
+
+        if (tx.type === 'INWARD' || tx.type === 'RETURN') { delta = q; kind = 'inward'; }
+        else if (tx.type === 'OUTWARD' || tx.type === 'DEALING') { delta = -q; kind = 'dealing'; }
+        else if (tx.type === 'TRANSFER') {
+          if (tx.toItemId === item.id || (!tx.toItemId && tx.toProjectId === item.projectId && tx.projectId !== item.projectId)) {
+            delta = q; kind = 'transferIn';
+          } else if (tx.itemId === item.id && tx.projectId === item.projectId && tx.toProjectId !== item.projectId) {
+            delta = -q; kind = 'transferOut';
+          }
+        }
+        if (!delta) return;
+
+        if (toKey && txDay > toKey) { afterToDelta += delta; return; }
+        if (fromKey && txDay < fromKey) return;
+
+        if (kind === 'inward') inwardQty += Math.abs(delta);
+        if (kind === 'dealing') dealingQty += Math.abs(delta);
+        if (kind === 'transferIn') transferInQty += Math.abs(delta);
+        if (kind === 'transferOut') transferOutQty += Math.abs(delta);
+      });
+
+      const periodNetDelta = inwardQty + transferInQty - dealingQty - transferOutQty;
+      const closingStock = Math.max(0, Number((currentQty - afterToDelta).toFixed(2)));
+      const openingStock = !fromKey && !toKey && item.openingStock !== undefined && periodNetDelta === 0
+        ? Number(item.openingStock)
+        : Math.max(0, Number((closingStock - periodNetDelta).toFixed(2)));
+
+      return {
+        itemId: item.id,
+        projectId: item.projectId,
+        projectCode: proj ? proj.code : item.projectId,
+        projectName: proj ? proj.name : item.projectId,
+        isGodown: isGodownProject(proj),
+        name: item.name,
+        sku: item.sku || '',
+        category: item.category || div,
+        division: div,
+        unit: item.unit || 'Units',
+        unitRate: rate,
+        openingStock,
+        inwardQty: Number(inwardQty.toFixed(2)),
+        transferInQty: Number(transferInQty.toFixed(2)),
+        dealingQty: Number(dealingQty.toFixed(2)),
+        transferOutQty: Number(transferOutQty.toFixed(2)),
+        closingStock,
+        openingValue: Math.round(openingStock * rate),
+        dealingValue: Math.round(dealingQty * rate),
+        closingValue: Math.round(closingStock * rate)
+      };
+    })
+    .filter(r => divFilter === 'all' || r.division === divFilter);
+}
+
+async function fetchStockLedgerFromServer() {
+  try {
+    const params = new URLSearchParams({
+      projectId: state.selectedProjectId || 'all',
+      division: state.stockRegisterDivision || 'all',
+      from: state.stockRegisterFrom || '',
+      to: state.stockRegisterTo || ''
+    });
+    const res = await apiFetch(`/api/stock-ledger?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.stockLedgerData = data;
+    if (state.activeTab === 'stock-register') {
+      renderStockRegister(document.getElementById('tab-content-area'), true);
+    }
+  } catch (err) {
+    console.warn('Stock ledger fetch failed, using local mirror:', err);
+  }
+}
+
+function renderStockRegister(container, skipFetch = false) {
+  if (!skipFetch && !state.stockLedgerData) {
+    fetchStockLedgerFromServer();
+  }
+
+  const rows = (state.stockLedgerData && state.stockLedgerData.rows)
+    ? state.stockLedgerData.rows
+    : computeLocalStockRegisterRows();
+
+  const openingValueTotal = rows.reduce((s, r) => s + (r.openingValue || 0), 0);
+  const dealingValueTotal = rows.reduce((s, r) => s + (r.dealingValue || 0), 0);
+  const closingValueTotal = rows.reduce((s, r) => s + (r.closingValue || 0), 0);
+  const godownValueTotal = rows.filter(r => r.isGodown).reduce((s, r) => s + (r.closingValue || 0), 0);
+  const siteValueTotal = rows.filter(r => !r.isGodown).reduce((s, r) => s + (r.closingValue || 0), 0);
+  const isDirector = state.auth?.role === 'director';
+
+  // Division valuation summary across current site selection (unfiltered by division pill)
+  const allSiteRows = computeLocalStockRegisterRows();
+  const divisionBreakdown = MATERIAL_DIVISIONS.map(div => {
+    const divItems = (state.inventory || [])
+      .filter(i => (state.selectedProjectId === 'all' || i.projectId === state.selectedProjectId) && getItemDivision(i) === div);
+    const val = divItems.reduce((s, i) => s + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
+    return { division: div, count: divItems.length, value: Math.round(val) };
+  });
+
+  container.innerHTML = `
+    <div class="content-header-row" style="margin-bottom:1rem;">
+      <div>
+        <h2 style="font-size:1.35rem;font-weight:800;display:flex;align-items:center;gap:0.5rem;">
+          📒 Stock Register — Opening Stock, Dealing, Transfers &amp; Closing Stock
+        </h2>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">
+          Reconcile Opening Stock + Inward + Godown/Site Transfers − Stock Dealing/Consumption = Closing Stock across all 6 Material Divisions.
+        </p>
+      </div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+        <button class="btn btn-sm btn-secondary" onclick="openInwardModal()">📥 Receive Stock</button>
+        <button class="btn btn-sm btn-outline" onclick="openOutwardModal()">📤 Deal / Issue Stock</button>
+        <button class="btn btn-sm btn-outline" onclick="openTransferModal()">🔄 Site / Godown Transfer</button>
+        <button class="btn btn-sm" onclick="exportCSV('stock-ledger')">📥 Stock Register CSV</button>
+      </div>
+    </div>
+
+    <!-- Period & Division Filters -->
+    <div class="content-card" style="padding:0.85rem 1rem;margin-bottom:1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;">
+          <span style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-right:0.2rem;">Division:</span>
+          <button class="btn btn-xs ${state.stockRegisterDivision === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="setStockRegisterDivision('all')">All Divisions</button>
+          ${MATERIAL_DIVISIONS.map(div => `
+            <button class="btn btn-xs ${state.stockRegisterDivision === div ? 'btn-primary' : 'btn-outline'}" onclick="setStockRegisterDivision('${div}')">${div}</button>
+          `).join('')}
+        </div>
+        <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+          <label style="font-size:0.74rem;color:var(--text-muted);">From:</label>
+          <input type="date" id="sr-from-date" class="form-control form-control-sm" style="width:140px;" value="${state.stockRegisterFrom || ''}" onchange="setStockRegisterDateRange()">
+          <label style="font-size:0.74rem;color:var(--text-muted);">To:</label>
+          <input type="date" id="sr-to-date" class="form-control form-control-sm" style="width:140px;" value="${state.stockRegisterTo || ''}" onchange="setStockRegisterDateRange()">
+          ${(state.stockRegisterFrom || state.stockRegisterTo) ? `<button class="btn btn-xs btn-outline" onclick="clearStockRegisterDates()">Clear Dates</button>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <!-- Opening / Dealing / Godown / Closing KPI Strip -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(185px, 1fr));gap:0.75rem;margin-bottom:1rem;">
+      <div class="stat-card">
+        <div class="stat-title">Opening Stock Value</div>
+        <div class="stat-value">${formatCompactCurrency(openingValueTotal)}</div>
+        <div class="stat-sub">${formatCurrency(openingValueTotal)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Stock Dealt / Consumed (-)</div>
+        <div class="stat-value" style="color:var(--warning);">${formatCompactCurrency(dealingValueTotal)}</div>
+        <div class="stat-sub">${formatCurrency(dealingValueTotal)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Closing Stock Value (=)</div>
+        <div class="stat-value" style="color:var(--primary);">${formatCompactCurrency(closingValueTotal)}</div>
+        <div class="stat-sub">${formatCurrency(closingValueTotal)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">🏭 Godown vs Active Sites</div>
+        <div class="stat-value" style="font-size:1.05rem;">${formatCompactCurrency(godownValueTotal)} <span style="color:var(--text-muted);font-size:0.8rem;">Godown</span></div>
+        <div class="stat-sub">Sites Stock: <strong>${formatCurrency(siteValueTotal)}</strong></div>
+      </div>
+    </div>
+
+    <!-- Material Division Breakdown Cards -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(155px, 1fr));gap:0.65rem;margin-bottom:1.1rem;">
+      ${divisionBreakdown.map(db => `
+        <div class="content-card" style="margin-bottom:0;padding:0.7rem 0.85rem;cursor:pointer;border-color:${state.stockRegisterDivision === db.division ? 'var(--primary)' : 'var(--border)'};" onclick="setStockRegisterDivision('${db.division}')">
+          <div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);">${db.division}</div>
+          <div style="font-size:1.05rem;font-weight:800;color:var(--text-main);margin:0.15rem 0;">${formatCompactCurrency(db.value)}</div>
+          <div style="font-size:0.7rem;color:var(--primary);">${db.count} Material SKUs</div>
+        </div>
+      `).join('')}
+    </div>
+
+    <!-- Opening -> Dealing -> Closing Reconciliation Table -->
+    <div class="content-card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="card-title">Opening Stock &amp; Closing Stock Reconciliation Ledger (${rows.length} Materials)</span>
+        <span style="font-size:0.75rem;color:var(--text-muted);">Formula: Opening + Inward + Transfer In − Dealing/Issued − Transfer Out = Closing</span>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Material &amp; Division</th>
+              <th>Site / Godown</th>
+              <th style="text-align:right;">Opening Stock</th>
+              <th style="text-align:right;">Inward (+)</th>
+              <th style="text-align:right;">Transfer In (+)</th>
+              <th style="text-align:right;">Dealing / Issued (-)</th>
+              <th style="text-align:right;">Transfer Out (-)</th>
+              <th style="text-align:right;">Closing Stock (=)</th>
+              <th style="text-align:right;">Closing Value</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.length === 0 ? `
+              <tr>
+                <td colspan="10" style="text-align:center;padding:2rem;color:var(--text-muted);">No stock items match these filters.</td>
+              </tr>
+            ` : rows.map(r => `
+              <tr>
+                <td>
+                  <div class="cell-bold">${r.name}</div>
+                  <div class="cell-sub"><span class="badge badge-info" style="font-size:0.68rem;">${r.division}</span> • ${r.unit}</div>
+                </td>
+                <td>
+                  <span class="project-code-tag">${r.isGodown ? '🏭 GODOWN' : '📍'} ${r.projectCode}</span>
+                  <div class="cell-sub" style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.projectName}</div>
+                </td>
+                <td style="text-align:right;font-weight:700;">
+                  ${formatQty(r.openingStock)}
+                  ${isDirector ? `<button class="btn btn-xs" style="padding:1px 4px;margin-left:3px;" title="Set Opening Stock" onclick="promptSetOpeningStock('${r.itemId}', ${r.openingStock})">✏️</button>` : ''}
+                </td>
+                <td style="text-align:right;color:var(--success);font-weight:600;">+${formatQty(r.inwardQty)}</td>
+                <td style="text-align:right;color:var(--info);font-weight:600;">+${formatQty(r.transferInQty)}</td>
+                <td style="text-align:right;color:var(--warning);font-weight:700;">-${formatQty(r.dealingQty)}</td>
+                <td style="text-align:right;color:var(--danger);font-weight:600;">-${formatQty(r.transferOutQty)}</td>
+                <td style="text-align:right;">
+                  <span class="badge ${r.closingStock <= 0 ? 'badge-danger' : 'badge-success'}" style="font-weight:800;">
+                    ${formatQty(r.closingStock)} ${r.unit}
+                  </span>
+                </td>
+                <td style="text-align:right;font-weight:700;color:var(--primary);">${formatCurrency(r.closingValue)}</td>
+                <td>
+                  <div style="display:flex;gap:0.25rem;">
+                    <button class="btn btn-xs btn-outline" title="Deal / Issue Stock" onclick="openDealStockForItem('${r.itemId}')">📤 Deal</button>
+                    <button class="btn btn-xs btn-outline" title="Transfer Site / Godown" onclick="openTransferModalForItem('${r.itemId}')">🔄</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function setStockRegisterDivision(div) {
+  state.stockRegisterDivision = div;
+  state.stockLedgerData = null;
+  renderActiveTab();
+}
+
+function setStockRegisterDateRange() {
+  state.stockRegisterFrom = document.getElementById('sr-from-date')?.value || '';
+  state.stockRegisterTo = document.getElementById('sr-to-date')?.value || '';
+  state.stockLedgerData = null;
+  renderActiveTab();
+}
+
+function clearStockRegisterDates() {
+  state.stockRegisterFrom = '';
+  state.stockRegisterTo = '';
+  state.stockLedgerData = null;
+  renderActiveTab();
+}
+
+async function promptSetOpeningStock(itemId, currentVal) {
+  const input = prompt('Enter exact Opening Stock baseline quantity:', String(currentVal));
+  if (input === null) return;
+  const val = Number(input);
+  if (!Number.isFinite(val) || val < 0) {
+    showToast('Please enter a valid non-negative number', 'error');
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/stock/set-opening', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId, openingStock: val })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to update opening stock');
+    showToast(data.message || 'Opening stock updated', 'success');
+    state.stockLedgerData = null;
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// ====================================================
+// 6c. CASH FLOW, SITE-WISE EXPENSES, EXTRA LABOUR & EXTRA MISC CALCULATOR
+// ====================================================
+async function fetchCashFlowStatement() {
+  try {
+    const params = new URLSearchParams({
+      projectId: state.selectedProjectId || 'all',
+      from: state.cashFlowFrom || '',
+      to: state.cashFlowTo || ''
+    });
+    const res = await apiFetch(`/api/cash-flow?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    state.cashFlowData = data;
+    if (state.activeTab === 'cash-flow') {
+      renderCashFlowAndExpenses(document.getElementById('tab-content-area'), true);
+    }
+  } catch (err) {
+    console.warn('Cash flow fetch failed:', err);
+  }
+}
+
+function computeLocalCashFlowFallback() {
+  const siteExps = state.siteExpenses || [];
+  const cfManual = state.cashFlowEntries || [];
+  const siteBreakdown = (state.projects || []).map(p => {
+    const siteItems = (state.inventory || []).filter(i => i.projectId === p.id);
+    const closingStockValue = siteItems.reduce((s, i) => s + ((Number(i.quantity) || 0) * getItemRate(i)), 0);
+    const exps = siteExps.filter(e => e.projectId === p.id);
+    const extraLabourTotal = exps.filter(e => e.expenseType === 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const extraMiscTotal = exps.filter(e => e.expenseType !== 'Extra Labour').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const payrollPaid = (state.salaryPayments || []).filter(sp => sp.projectId === p.id).reduce((s, sp) => s + (Number(sp.amount) || 0), 0);
+    const supplierPaid = (state.vendorBills || []).filter(b => b.projectId === p.id).reduce((s, b) => s + (Number(b.paidAmount) || 0), 0);
+    const directOutflow = cfManual.filter(c => c.projectId === p.id && c.flowType === 'OUTFLOW').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    const flatInflow = (state.flats || []).filter(f => f.projectId === p.id && f.buyer).reduce((s, f) => s + (f.milestones || []).filter(m => m.status === 'paid').reduce((ms, m) => ms + (Number(m.amount) || 0), 0), 0);
+    const directInflow = cfManual.filter(c => c.projectId === p.id && c.flowType === 'INFLOW').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+    const totalSiteExpense = payrollPaid + supplierPaid + extraLabourTotal + extraMiscTotal + directOutflow;
+    const siteInflow = flatInflow + directInflow;
+    return {
+      projectId: p.id,
+      code: p.code,
+      name: p.name,
+      isGodown: isGodownProject(p),
+      stockItemCount: siteItems.length,
+      closingStockValue: Math.round(closingStockValue),
+      payrollPaid: Math.round(payrollPaid),
+      supplierPaid: Math.round(supplierPaid),
+      extraLabourTotal: Math.round(extraLabourTotal),
+      extraMiscTotal: Math.round(extraMiscTotal),
+      directOutflow: Math.round(directOutflow),
+      totalSiteExpense: Math.round(totalSiteExpense),
+      siteInflow: Math.round(siteInflow),
+      netCashPosition: Math.round(siteInflow - totalSiteExpense)
+    };
+  });
+
+  const extraLabourTotal = siteBreakdown.reduce((s, x) => s + x.extraLabourTotal, 0);
+  const extraMiscTotal = siteBreakdown.reduce((s, x) => s + x.extraMiscTotal, 0);
+  const allInflow = cfManual.filter(c => c.flowType === 'INFLOW').reduce((s, c) => s + (Number(c.amount) || 0), 0)
+    + (state.flats || []).filter(f => f.buyer).reduce((s, f) => s + (f.milestones || []).filter(m => m.status === 'paid').reduce((ms, m) => ms + (Number(m.amount) || 0), 0), 0);
+  const allOutflow = siteBreakdown.reduce((s, x) => s + x.totalSiteExpense, 0)
+    + cfManual.filter(c => c.projectId === 'all' && c.flowType === 'OUTFLOW').reduce((s, c) => s + (Number(c.amount) || 0), 0);
+
+  return {
+    summary: {
+      totalInflow: Math.round(allInflow),
+      totalOutflow: Math.round(allOutflow),
+      netCashFlow: Math.round(allInflow - allOutflow),
+      extraLabourTotal: Math.round(extraLabourTotal),
+      extraMiscTotal: Math.round(extraMiscTotal),
+      totalExtraSiteExpenses: Math.round(extraLabourTotal + extraMiscTotal)
+    },
+    siteBreakdown,
+    events: []
+  };
+}
+
+function renderCashFlowAndExpenses(container, skipFetch = false) {
+  if (!skipFetch && !state.cashFlowData) {
+    fetchCashFlowStatement();
+  }
+
+  const cf = state.cashFlowData || computeLocalCashFlowFallback();
+  const sum = cf.summary || {};
+  const siteBreakdown = cf.siteBreakdown || [];
+  const totalClosingStockVal = siteBreakdown.reduce((s, x) => s + (x.closingStockValue || 0), 0);
+
+  let expList = [...(state.siteExpenses || [])];
+  if (state.selectedProjectId !== 'all') {
+    expList = expList.filter(e => e.projectId === state.selectedProjectId);
+  }
+  if (state.expenseFilterType !== 'all') {
+    expList = expList.filter(e => e.expenseType === state.expenseFilterType);
+  }
+  expList.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  let events = [...(cf.events || [])];
+  if (state.cashFlowFilterType !== 'all') {
+    events = events.filter(e => e.flowType === state.cashFlowFilterType);
+  }
+
+  container.innerHTML = `
+    <div class="content-header-row" style="margin-bottom:1rem;">
+      <div>
+        <h2 style="font-size:1.35rem;font-weight:800;display:flex;align-items:center;gap:0.5rem;">
+          💸 Cash Flow, Site-Wise Expense &amp; Extra Labour / Misc Calculator
+        </h2>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">
+          Real-time cash inflows vs outflows, site-wise Closing Stock vs Total Expenses, and automated Extra Labour &amp; Extra Misc calculations.
+        </p>
+      </div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="openSiteExpenseModal('', 'Extra Labour')">👷 + Extra Labour / Misc</button>
+        <button class="btn btn-secondary btn-sm" onclick="openCashFlowModal()">💸 + Cash Inflow / Outflow</button>
+        <button class="btn btn-sm" onclick="exportCSV('site-expenses')">📥 Extra Expense CSV</button>
+        <button class="btn btn-sm" onclick="exportCSV('cash-flow')">📥 Cash Flow CSV</button>
+      </div>
+    </div>
+
+    <!-- Date Range Bar -->
+    <div class="content-card" style="padding:0.75rem 1rem;margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;">
+      <div style="font-size:0.8rem;font-weight:700;">
+        Scope: <span style="color:var(--primary);">${state.selectedProjectId === 'all' ? 'All Construction Sites & Central Godown' : (state.projects.find(p => p.id === state.selectedProjectId)?.name || state.selectedProjectId)}</span>
+      </div>
+      <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+        <label style="font-size:0.74rem;color:var(--text-muted);">From:</label>
+        <input type="date" id="cf-from-date" class="form-control form-control-sm" style="width:140px;" value="${state.cashFlowFrom || ''}" onchange="setCashFlowDateRange()">
+        <label style="font-size:0.74rem;color:var(--text-muted);">To:</label>
+        <input type="date" id="cf-to-date" class="form-control form-control-sm" style="width:140px;" value="${state.cashFlowTo || ''}" onchange="setCashFlowDateRange()">
+        ${(state.cashFlowFrom || state.cashFlowTo) ? `<button class="btn btn-xs btn-outline" onclick="clearCashFlowDates()">Clear Dates</button>` : ''}
+      </div>
+    </div>
+
+    <!-- 6 Financial Cash Flow & Extra Expense KPIs -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(175px, 1fr));gap:0.75rem;margin-bottom:1.15rem;">
+      <div class="stat-card">
+        <div class="stat-title">Total Cash Inflow (+)</div>
+        <div class="stat-value" style="color:var(--success);">${formatCompactCurrency(sum.totalInflow || 0)}</div>
+        <div class="stat-sub">${formatCurrency(sum.totalInflow || 0)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Total Cash Outflow (-)</div>
+        <div class="stat-value" style="color:var(--danger);">${formatCompactCurrency(sum.totalOutflow || 0)}</div>
+        <div class="stat-sub">${formatCurrency(sum.totalOutflow || 0)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Net Cash Flow Balance</div>
+        <div class="stat-value" style="color:${(sum.netCashFlow || 0) >= 0 ? 'var(--success)' : 'var(--danger)'};">${formatCompactCurrency(sum.netCashFlow || 0)}</div>
+        <div class="stat-sub">${formatCurrency(sum.netCashFlow || 0)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Site Extra Labour Calculated</div>
+        <div class="stat-value" style="color:var(--warning);">${formatCompactCurrency(sum.extraLabourTotal || 0)}</div>
+        <div class="stat-sub">${formatCurrency(sum.extraLabourTotal || 0)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Site Extra Misc Calculated</div>
+        <div class="stat-value" style="color:var(--info);">${formatCompactCurrency(sum.extraMiscTotal || 0)}</div>
+        <div class="stat-sub">${formatCurrency(sum.extraMiscTotal || 0)}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Combined Extra Expense</div>
+        <div class="stat-value" style="color:var(--primary);">${formatCompactCurrency(sum.totalExtraSiteExpenses || 0)}</div>
+        <div class="stat-sub">Stock Held: <strong>${formatCompactCurrency(totalClosingStockVal)}</strong></div>
+      </div>
+    </div>
+
+    <!-- Site-Wise Expense, Extra Labour, Extra Misc & Stock Value Table -->
+    <div class="content-card" style="margin-bottom:1.15rem;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+        <span class="card-title">🏗️ Site-Wise Expense, Extra Labour / Misc &amp; Closing Stock Summary</span>
+        <span class="badge badge-info">${siteBreakdown.length} Locations</span>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Site / Godown</th>
+              <th style="text-align:right;">Closing Stock</th>
+              <th style="text-align:right;">Regular Payroll</th>
+              <th style="text-align:right;">Supplier Bills Paid</th>
+              <th style="text-align:right;">Extra Labour</th>
+              <th style="text-align:right;">Extra Misc</th>
+              <th style="text-align:right;">Total Site Expense</th>
+              <th style="text-align:right;">Cash Inflow</th>
+              <th>Quick Log</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${siteBreakdown.map(sb => `
+              <tr>
+                <td>
+                  <div class="cell-bold" style="cursor:pointer;" onclick="openSiteDetail('${sb.projectId}')">
+                    ${sb.isGodown ? '🏭 GODOWN' : '📍'} ${sb.code} — ${sb.name}
+                  </div>
+                  <div class="cell-sub">${sb.stockItemCount} Stock SKUs held</div>
+                </td>
+                <td style="text-align:right;font-weight:700;color:var(--primary);">${formatCurrency(sb.closingStockValue)}</td>
+                <td style="text-align:right;">${formatCurrency(sb.payrollPaid)}</td>
+                <td style="text-align:right;">${formatCurrency(sb.supplierPaid)}</td>
+                <td style="text-align:right;font-weight:700;color:var(--warning);">${formatCurrency(sb.extraLabourTotal)}</td>
+                <td style="text-align:right;font-weight:700;color:var(--info);">${formatCurrency(sb.extraMiscTotal)}</td>
+                <td style="text-align:right;font-weight:800;color:var(--danger);">${formatCurrency(sb.totalSiteExpense)}</td>
+                <td style="text-align:right;font-weight:700;color:var(--success);">${formatCurrency(sb.siteInflow)}</td>
+                <td>
+                  <button class="btn btn-xs btn-outline" onclick="openSiteExpenseModal('${sb.projectId}', 'Extra Labour')">+ Expense</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Site-Wise Extra Labour & Extra Misc Ledger -->
+    <div class="content-card" style="margin-bottom:1.15rem;">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+        <span class="card-title">👷 Site-Wise Extra Labour &amp; Extra Misc Expense Register (${expList.length})</span>
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+          <button class="btn btn-xs ${state.expenseFilterType === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="setExpenseTypeFilter('all')">All Types</button>
+          <button class="btn btn-xs ${state.expenseFilterType === 'Extra Labour' ? 'btn-primary' : 'btn-outline'}" onclick="setExpenseTypeFilter('Extra Labour')">👷 Extra Labour</button>
+          <button class="btn btn-xs ${state.expenseFilterType === 'Extra Misc' ? 'btn-primary' : 'btn-outline'}" onclick="setExpenseTypeFilter('Extra Misc')">🧾 Extra Misc</button>
+          <button class="btn btn-xs ${state.expenseFilterType === 'Transport / Unloading' ? 'btn-primary' : 'btn-outline'}" onclick="setExpenseTypeFilter('Transport / Unloading')">🚚 Cartage</button>
+          <button class="btn btn-xs ${state.expenseFilterType === 'Machinery / Rent' ? 'btn-primary' : 'btn-outline'}" onclick="setExpenseTypeFilter('Machinery / Rent')">⚙️ Machinery</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Site / Godown</th>
+              <th>Expense Type</th>
+              <th>Description &amp; Notes</th>
+              <th>Workers × Rate</th>
+              <th>Paid To / Mode</th>
+              <th style="text-align:right;">Amount</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${expList.length === 0 ? `
+              <tr><td colspan="8" style="text-align:center;padding:1.5rem;color:var(--text-muted);">No extra labour or misc expenses recorded for this selection.</td></tr>
+            ` : expList.map(exp => {
+              const p = state.projects.find(pr => pr.id === exp.projectId);
+              return `
+                <tr>
+                  <td><strong>${formatDate(exp.date)}</strong><div class="cell-sub">${exp.receiptNo || ''}</div></td>
+                  <td><span class="project-code-tag">${p?.code || exp.projectId}</span></td>
+                  <td><span class="badge ${exp.expenseType === 'Extra Labour' ? 'badge-warning' : 'badge-info'}">${exp.expenseType}</span></td>
+                  <td><div class="cell-bold">${exp.title}</div><div class="cell-sub">${exp.remarks || ''}</div></td>
+                  <td>${exp.workerCount > 0 ? `${exp.workerCount} × ${formatCurrency(exp.ratePerWorker || 0)}` : '—'}</td>
+                  <td><div>${exp.paidTo || 'Site Petty Cash'}</div><div class="cell-sub">${exp.paymentMode || 'Cash'}</div></td>
+                  <td style="text-align:right;font-weight:800;color:var(--danger);">${formatCurrency(exp.amount)}</td>
+                  <td><button class="btn btn-danger btn-xs" onclick="deleteSiteExpense('${exp.id}')">🗑️</button></td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Unified Cash Flow Transaction Log -->
+    <div class="content-card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+        <span class="card-title">📊 Consolidated Cash Flow Statement (${events.length} Movements)</span>
+        <div style="display:flex;gap:0.35rem;">
+          <button class="btn btn-xs ${state.cashFlowFilterType === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="setCashFlowTypeFilter('all')">All</button>
+          <button class="btn btn-xs ${state.cashFlowFilterType === 'INFLOW' ? 'btn-primary' : 'btn-outline'}" onclick="setCashFlowTypeFilter('INFLOW')">🟢 Inflows (+)</button>
+          <button class="btn btn-xs ${state.cashFlowFilterType === 'OUTFLOW' ? 'btn-primary' : 'btn-outline'}" onclick="setCashFlowTypeFilter('OUTFLOW')">🔴 Outflows (-)</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Flow</th>
+              <th>Site / Scope</th>
+              <th>Source &amp; Category</th>
+              <th>Description &amp; Party</th>
+              <th>Mode / Ref</th>
+              <th style="text-align:right;">Amount</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${events.length === 0 ? `
+              <tr><td colspan="8" style="text-align:center;padding:1.5rem;color:var(--text-muted);">No cash flow events match this filter.</td></tr>
+            ` : events.map(ev => {
+              const p = state.projects.find(pr => pr.id === ev.projectId);
+              const isIn = ev.flowType === 'INFLOW';
+              return `
+                <tr>
+                  <td><strong>${formatDate(ev.date)}</strong></td>
+                  <td><span class="badge ${isIn ? 'badge-success' : 'badge-danger'}">${isIn ? '🟢 INFLOW' : '🔴 OUTFLOW'}</span></td>
+                  <td><span class="project-code-tag">${ev.projectId === 'all' ? 'ALL SITES' : (p?.code || ev.projectId)}</span></td>
+                  <td><div class="cell-bold">${ev.source}</div><div class="cell-sub">${ev.category}</div></td>
+                  <td><div class="cell-bold">${ev.description}</div><div class="cell-sub">${ev.partyName || ''}</div></td>
+                  <td><div>${ev.paymentMode || 'Cash'}</div><div class="cell-sub">${ev.refNo || ''}</div></td>
+                  <td style="text-align:right;font-weight:800;color:${isIn ? 'var(--success)' : 'var(--danger)'};">${isIn ? '+' : '-'}${formatCurrency(ev.amount)}</td>
+                  <td>
+                    ${ev.editable && ev.collection === 'cashFlowEntries'
+                      ? `<button class="btn btn-danger btn-xs" onclick="deleteCashFlowEntry('${ev.id}')">🗑️</button>`
+                      : (ev.editable && ev.collection === 'siteExpenses'
+                        ? `<button class="btn btn-danger btn-xs" onclick="deleteSiteExpense('${ev.id}')">🗑️</button>`
+                        : '<span style="font-size:0.7rem;color:var(--text-muted);">Auto</span>')}
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function setCashFlowDateRange() {
+  state.cashFlowFrom = document.getElementById('cf-from-date')?.value || '';
+  state.cashFlowTo = document.getElementById('cf-to-date')?.value || '';
+  state.cashFlowData = null;
+  renderActiveTab();
+}
+
+function clearCashFlowDates() {
+  state.cashFlowFrom = '';
+  state.cashFlowTo = '';
+  state.cashFlowData = null;
+  renderActiveTab();
+}
+
+function setExpenseTypeFilter(t) {
+  state.expenseFilterType = t;
+  renderActiveTab();
+}
+
+function setCashFlowTypeFilter(t) {
+  state.cashFlowFilterType = t;
+  renderActiveTab();
+}
+
+function openSiteExpenseModal(projectId = '', defaultType = 'Extra Labour') {
+  updateHeaderSelectors();
+  const projSel = document.getElementById('exp-project-id');
+  const typeSel = document.getElementById('exp-type');
+  const dateInput = document.getElementById('exp-date');
+  if (projSel && projectId) projSel.value = projectId;
+  else if (projSel && state.selectedProjectId && state.selectedProjectId !== 'all') projSel.value = state.selectedProjectId;
+  if (typeSel) {
+    typeSel.value = defaultType;
+    toggleExtraLabourCalculator(defaultType);
+  }
+  if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
+  openModal('modal-add-site-expense');
+}
+
+function toggleExtraLabourCalculator(expType) {
+  const workersEl = document.getElementById('exp-worker-count');
+  const rateEl = document.getElementById('exp-worker-rate');
+  const isLabour = expType === 'Extra Labour';
+  if (workersEl) workersEl.disabled = !isLabour;
+  if (rateEl) rateEl.disabled = !isLabour;
+  if (!isLabour && workersEl) workersEl.value = 0;
+}
+
+function recalcExtraLabourAmount() {
+  const workers = Number(document.getElementById('exp-worker-count')?.value) || 0;
+  const rate = Number(document.getElementById('exp-worker-rate')?.value) || 0;
+  const amtEl = document.getElementById('exp-amount');
+  if (workers > 0 && rate > 0 && amtEl) {
+    amtEl.value = Math.round(workers * rate);
+  }
+}
+
+async function submitSiteExpenseForm(e) {
+  e.preventDefault();
+  const payload = {
+    projectId: document.getElementById('exp-project-id').value,
+    expenseType: document.getElementById('exp-type').value,
+    title: document.getElementById('exp-title').value.trim(),
+    workerCount: Number(document.getElementById('exp-worker-count')?.value) || 0,
+    ratePerWorker: Number(document.getElementById('exp-worker-rate')?.value) || 0,
+    date: document.getElementById('exp-date').value,
+    amount: Number(document.getElementById('exp-amount').value),
+    paymentMode: document.getElementById('exp-mode').value,
+    receiptNo: document.getElementById('exp-receipt').value.trim(),
+    paidTo: document.getElementById('exp-paid-to').value.trim(),
+    remarks: document.getElementById('exp-remarks').value.trim()
+  };
+  try {
+    const res = await apiFetch('/api/site-expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to save site expense');
+    showToast(data.message || 'Site expense recorded!', 'success');
+    document.getElementById('form-add-site-expense')?.reset();
+    closeModal('modal-add-site-expense');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deleteSiteExpense(expId) {
+  if (!confirm('Delete this site extra expense record?')) return;
+  try {
+    const res = await apiFetch(`/api/site-expenses/${expId}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed to delete expense');
+    showToast('Expense removed', 'info');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openCashFlowModal() {
+  updateHeaderSelectors();
+  const dateInput = document.getElementById('cf-date');
+  if (dateInput) dateInput.value = new Date().toISOString().slice(0, 10);
+  const projSel = document.getElementById('cf-project-id');
+  if (projSel && state.selectedProjectId && state.selectedProjectId !== 'all') {
+    projSel.value = state.selectedProjectId;
+  }
+  openModal('modal-add-cashflow');
+}
+
+async function submitCashFlowForm(e) {
+  e.preventDefault();
+  const payload = {
+    flowType: document.getElementById('cf-flow-type').value,
+    projectId: document.getElementById('cf-project-id').value,
+    date: document.getElementById('cf-date').value,
+    category: document.getElementById('cf-category').value,
+    amount: Number(document.getElementById('cf-amount').value),
+    description: document.getElementById('cf-description').value.trim(),
+    partyName: document.getElementById('cf-party').value.trim(),
+    paymentMode: document.getElementById('cf-mode').value,
+    refNo: document.getElementById('cf-ref').value.trim()
+  };
+  try {
+    const res = await apiFetch('/api/cash-flow', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to log cash flow');
+    showToast(data.message || 'Cash flow entry logged!', 'success');
+    document.getElementById('form-add-cashflow')?.reset();
+    closeModal('modal-add-cashflow');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function deleteCashFlowEntry(cfId) {
+  if (!confirm('Remove this cash flow ledger entry?')) return;
+  try {
+    const res = await apiFetch(`/api/cash-flow/${cfId}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed to remove entry');
+    showToast('Cash flow entry removed', 'info');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 // 7. Bill of Quantities (BOQ) & Valuation Statement
@@ -2078,6 +3013,7 @@ function renderBOQReport(container, filteredItems) {
 
   `;
 }
+
 
 // ----------------------------------------------------
 // SHORTCUT API ACTIONS
@@ -2244,24 +3180,63 @@ function openTransferModalForItem(itemId) {
   }
 }
 
-function populateTransferSourceItems() {
+function populateTransferSourceItems(sourceFilterMode = 'all') {
   const itemSelect = document.getElementById('transfer-source-item');
   if (!itemSelect) return;
 
+  let items = state.inventory.filter(i => i.quantity > 0);
+  if (sourceFilterMode === 'godown') {
+    const godownItems = items.filter(i => isGodownProject(state.projects.find(p => p.id === i.projectId)));
+    if (godownItems.length > 0) items = godownItems;
+  } else if (sourceFilterMode === 'site') {
+    const siteItems = items.filter(i => !isGodownProject(state.projects.find(p => p.id === i.projectId)));
+    if (siteItems.length > 0) items = siteItems;
+  }
+
   itemSelect.innerHTML = `
-    <option value="" disabled selected>Select material to transfer...</option>
-    ${state.inventory.filter(i => i.quantity > 0).map(item => {
+    <option value="" disabled selected>Select source material (${sourceFilterMode === 'godown' ? 'Godown' : sourceFilterMode === 'site' ? 'Site' : 'Any Location'})...</option>
+    ${items.map(item => {
       const p = state.projects.find(proj => proj.id === item.projectId);
+      const tag = isGodownProject(p) ? '🏭 GODOWN' : '📍 SITE';
       return `
         <option value="${item.id}">
-          ${item.name} (${formatQty(item.quantity)} ${item.unit} at ${p?.name || item.projectId})
+          ${tag}: ${item.name} (${formatQty(item.quantity)} ${item.unit} at ${p?.code || item.projectId})
         </option>
       `;
     }).join('')}
   `;
 }
 
-function onTransferSourceItemChange() {
+
+function presetTransferDirection(mode) {
+  if (mode === 'godown-to-site') {
+    populateTransferSourceItems('godown');
+    const godownItem = state.inventory.find(i => i.quantity > 0 && isGodownProject(state.projects.find(p => p.id === i.projectId)));
+    if (godownItem) {
+      document.getElementById('transfer-source-item').value = godownItem.id;
+      onTransferSourceItemChange('site');
+    }
+    showToast('Transfer Mode: Central Godown ➜ Active Site', 'info');
+  } else if (mode === 'site-to-godown') {
+    populateTransferSourceItems('site');
+    const siteItem = state.inventory.find(i => i.quantity > 0 && !isGodownProject(state.projects.find(p => p.id === i.projectId)));
+    if (siteItem) {
+      document.getElementById('transfer-source-item').value = siteItem.id;
+      onTransferSourceItemChange('godown');
+    }
+    showToast('Return Mode: Site Surplus ➜ Central Godown', 'info');
+  } else {
+    populateTransferSourceItems('site');
+    const siteItem = state.inventory.find(i => i.quantity > 0 && !isGodownProject(state.projects.find(p => p.id === i.projectId)));
+    if (siteItem) {
+      document.getElementById('transfer-source-item').value = siteItem.id;
+      onTransferSourceItemChange('site');
+    }
+    showToast('Transfer Mode: Active Site ➜ Active Site', 'info');
+  }
+}
+
+function onTransferSourceItemChange(preferTarget = 'all') {
   const itemSelect = document.getElementById('transfer-source-item');
   const sourceProjBox = document.getElementById('transfer-source-project-name');
   const targetProjSelect = document.getElementById('transfer-target-project');
@@ -2274,7 +3249,9 @@ function onTransferSourceItemChange() {
   if (!item) return;
 
   const p = state.projects.find(proj => proj.id === item.projectId);
-  if (sourceProjBox) sourceProjBox.textContent = `${p?.name} (Available: ${item.quantity} ${item.unit})`;
+  if (sourceProjBox) {
+    sourceProjBox.textContent = `${isGodownProject(p) ? '🏭 GODOWN: ' : '📍 SITE: '}${p?.name} (Available: ${item.quantity} ${item.unit})`;
+  }
   if (unitLabel) unitLabel.textContent = item.unit;
   if (qtyInput) {
     qtyInput.max = item.quantity;
@@ -2282,10 +3259,17 @@ function onTransferSourceItemChange() {
   }
 
   if (targetProjSelect) {
+    const candidates = state.projects.filter(proj => proj.id !== item.projectId);
+    let defaultTargetId = '';
+    if (preferTarget === 'godown') {
+      defaultTargetId = candidates.find(c => isGodownProject(c))?.id || '';
+    } else if (preferTarget === 'site') {
+      defaultTargetId = candidates.find(c => !isGodownProject(c))?.id || '';
+    }
     targetProjSelect.innerHTML = `
-      <option value="" disabled selected>Choose destination site...</option>
-      ${state.projects.filter(proj => proj.id !== item.projectId).map(proj => `
-        <option value="${proj.id}">📍 ${proj.name} (${proj.code})</option>
+      <option value="" disabled ${!defaultTargetId ? 'selected' : ''}>Choose destination Site or Godown...</option>
+      ${candidates.map(proj => `
+        <option value="${proj.id}" ${proj.id === defaultTargetId ? 'selected' : ''}>${isGodownProject(proj) ? '🏭 GODOWN: ' : '📍 SITE: '}${proj.name} (${proj.code})</option>
       `).join('')}
     `;
   }
@@ -2371,6 +3355,7 @@ function populateInwardItems() {
   `;
 }
 
+
 async function submitInwardForm(e) {
   e.preventDefault();
   const itemId = document.getElementById('inward-item-select').value;
@@ -2413,11 +3398,17 @@ async function submitInwardForm(e) {
   }
 }
 
-// Quick Outward / Site Consumption
+// Quick Outward / Stock Dealing
 function openOutwardModal() {
   updateHeaderSelectors();
   populateOutwardItems();
   openModal('modal-quick-outward');
+}
+
+function openDealStockForItem(itemId) {
+  openOutwardModal();
+  const sel = document.getElementById('outward-item-select');
+  if (sel) sel.value = itemId;
 }
 
 function populateOutwardItems() {
@@ -2425,17 +3416,19 @@ function populateOutwardItems() {
   if (!itemSelect) return;
 
   itemSelect.innerHTML = `
-    <option value="" disabled selected>Select material consumed...</option>
+    <option value="" disabled selected>Select material to deal / issue...</option>
     ${state.inventory.filter(i => i.quantity > 0).map(i => {
       const p = state.projects.find(proj => proj.id === i.projectId);
-      return `<option value="${i.id}">${i.name} (${formatQty(i.quantity)} ${i.unit} at ${p?.name})</option>`;
+      return `<option value="${i.id}">${i.name} (${formatQty(i.quantity)} ${i.unit} at ${isGodownProject(p) ? '🏭 ' : ''}${p?.code || p?.name})</option>`;
     }).join('')}
   `;
 }
 
+
 async function submitOutwardForm(e) {
   e.preventDefault();
   const itemId = document.getElementById('outward-item-select').value;
+  const dealType = document.getElementById('outward-deal-type')?.value || 'Site Consumption';
   const quantity = Number(document.getElementById('outward-quantity').value);
   const challanNo = document.getElementById('outward-challan-no').value;
   const receivedBy = document.getElementById('outward-received-by').value;
@@ -2446,12 +3439,16 @@ async function submitOutwardForm(e) {
     return;
   }
 
+  const endpoint = dealType === 'Site Consumption' ? '/api/transactions/outward' : '/api/transactions/dealing';
+
   try {
-    const res = await apiFetch('/api/transactions/outward', {
+    const res = await apiFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         itemId,
+        dealType,
+        partyName: receivedBy,
         quantity,
         challanNo,
         receivedBy,
@@ -2461,13 +3458,12 @@ async function submitOutwardForm(e) {
 
     if (!res.ok) {
       const err = await res.json();
-      throw new Error(err.error || 'Failed to issue material');
+      throw new Error(err.error || 'Failed to deal/issue material');
     }
 
-    showToast(`Logged consumption: -${quantity} units`, 'success');
+    showToast(`Logged ${dealType}: -${quantity} units`, 'success');
     closeAllModals();
     await loadData();
-    switchTab('inventory');
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -2500,12 +3496,15 @@ async function submitItemForm(e) {
   const form = document.getElementById('form-add-item');
   const editId = form.dataset.editId;
 
+  const openRaw = document.getElementById('item-opening-stock')?.value;
   const itemData = {
     projectId: document.getElementById('item-project').value,
     name: document.getElementById('item-name').value.trim(),
     sku: document.getElementById('item-sku').value.trim(),
+    division: document.getElementById('item-division')?.value || getItemDivision(document.getElementById('item-category').value, document.getElementById('item-name').value),
     category: document.getElementById('item-category').value,
     unit: document.getElementById('item-unit').value,
+    openingStock: openRaw !== '' && openRaw !== undefined ? Number(openRaw) : undefined,
     quantity: Number(document.getElementById('item-quantity').value) || 0,
     minStockAlert: Number(document.getElementById('item-min-alert').value) || 10,
     unitRate: Number(document.getElementById('item-unit-rate').value) || 0,
@@ -2555,8 +3554,14 @@ function editItemModal(itemId) {
   document.getElementById('item-project').value = item.projectId;
   document.getElementById('item-name').value = item.name;
   document.getElementById('item-sku').value = item.sku || '';
+  if (document.getElementById('item-division')) {
+    document.getElementById('item-division').value = getItemDivision(item);
+  }
   document.getElementById('item-category').value = item.category;
   document.getElementById('item-unit').value = item.unit;
+  if (document.getElementById('item-opening-stock')) {
+    document.getElementById('item-opening-stock').value = item.openingStock !== undefined ? item.openingStock : item.quantity;
+  }
   document.getElementById('item-quantity').value = item.quantity;
   document.getElementById('item-min-alert').value = item.minStockAlert;
   document.getElementById('item-unit-rate').value = rate;
@@ -3184,6 +4189,7 @@ function renderWorkforcePayroll(container) {
   `;
 }
 
+
 // Workforce Filter Handlers
 function onWorkforceSiteFilterChange(val) {
   state.workforceSiteFilter = val;
@@ -3376,6 +4382,7 @@ function updatePayrollEmployeeDropdown() {
     }).join('')}
   `;
 }
+
 
 function openSalaryModal(empId = null, siteId = null) {
   updatePayrollEmployeeDropdown();
@@ -4033,6 +5040,7 @@ function renderHomePage(container) {
   `;
 }
 
+
 function submitHomeInquiry(e) {
   e.preventDefault();
   const name = document.getElementById('inquiry-name')?.value.trim();
@@ -4218,6 +5226,7 @@ function getConcreteEstimatorHtml(project) {
   `;
 }
 
+
 function calculateConcreteEstimates() {
   const L = parseFloat(document.getElementById('calc-length')?.value) || 0;
   const W = parseFloat(document.getElementById('calc-width')?.value) || 0;
@@ -4368,6 +5377,7 @@ function calculateConcreteEstimates() {
   `;
 }
 
+
 function getBrickEstimatorHtml(project) {
   return `
     <div class="estimator-calc-card">
@@ -4423,6 +5433,7 @@ function getBrickEstimatorHtml(project) {
     </div>
   `;
 }
+
 
 function calculateBrickEstimates() {
   const L = parseFloat(document.getElementById('brick-wall-length')?.value) || 0;
@@ -4488,6 +5499,7 @@ function calculateBrickEstimates() {
   `;
 }
 
+
 function getPlasterEstimatorHtml(project) {
   return `
     <div class="estimator-calc-card">
@@ -4529,6 +5541,7 @@ function getPlasterEstimatorHtml(project) {
     </div>
   `;
 }
+
 
 function calculatePlasterEstimates() {
   const areaSqFt = parseFloat(document.getElementById('plaster-area')?.value) || 0;
@@ -4581,6 +5594,7 @@ function calculatePlasterEstimates() {
     </div>
   `;
 }
+
 
 function sendEstimatorWhatsApp(type, cement, sand, stone, steel, area) {
   const targetSiteId = document.getElementById('estimator-site-select')?.value || state.selectedProjectId;
@@ -5052,6 +6066,7 @@ function renderDailyHazira(container) {
   `;
 }
 
+
 function setHaziraFilter(kind, value) {
   if (kind === 'wage') state.haziraWageFilter = value;
   if (kind === 'geo') state.haziraGeoFilter = value;
@@ -5440,6 +6455,7 @@ function renderFlatBooking(container) {
   `;
 }
 
+
 function openBookFlatModal(flatId) {
   const flat = (state.flats || []).find(f => f.id === flatId);
   if (!flat) return;
@@ -5782,6 +6798,7 @@ function renderSupplierKhata(container) {
   `;
 }
 
+
 async function submitAddSupplier(e) {
   e.preventDefault();
   const name = document.getElementById('sup-name').value.trim();
@@ -5943,6 +6960,7 @@ function renderSitePhotos(container) {
   `;
 }
 
+
 async function submitAddSitePhoto(e) {
   e.preventDefault();
   const projectId = document.getElementById('photo-project-id').value;
@@ -5989,9 +7007,11 @@ const i18n = {
     invWorkforce: '📊 Inventory & Workforce',
     sitesStaffing: '🏢 Sites & Staffing',
     invMaster: '📦 Inventory Master',
+    stockRegister: '📒 Stock Register',
     opsMultiPad: '⚡ Operations & Multi-Pad',
     deliveryLog: '📋 Delivery Log',
     boqStatement: '📑 BOQ Statement',
+    cashFlow: '💸 Cash Flow & Expenses',
     workersPayroll: '👥 Workers & Payroll',
     civilEstimator: '📐 Civil Estimator',
     dailyHazira: '📍 Geo-Attendance',
@@ -6017,9 +7037,11 @@ const i18n = {
     invWorkforce: '📊 সামগ্রী ও কর্মীসংখ্যা',
     sitesStaffing: '🏢 নির্মাণ সাইট সমূহ',
     invMaster: '📦 সামগ্রী স্টক খাতা',
+    stockRegister: '📒 ওপেনিং-ক্লোজিং স্টক',
     opsMultiPad: '⚡ মাল চালান ও হিসাব প্যাড',
     deliveryLog: '📋 ডেলিভারি খাতা',
     boqStatement: '📑 কাজের প্রাক্কলন (BOQ)',
+    cashFlow: '💸 ক্যাশ ফ্লো ও সাইট খরচ',
     workersPayroll: '👥 শ্রমিক ও মজুরি খাতা',
     civilEstimator: '📐 কংক্রিট ও নির্মাণ হিসাব',
     dailyHazira: '📍 দৈনিক হাজিরা ও জিও',
@@ -6077,12 +7099,14 @@ function getDynamicNavItems() {
 
   items.push(
     { id: 'inventory', label: dict.invMaster, counter: (state.inventory || []).length, alertCount: lowStockCount, group: 'Materials' },
+    { id: 'stock-register', label: dict.stockRegister, group: 'Materials' },
     { id: 'shortcuts', label: dict.opsMultiPad, group: 'Materials' },
     { id: 'transactions', label: dict.deliveryLog, group: 'Materials' },
     { id: 'civil-estimator', label: dict.civilEstimator, group: 'Engineering' },
     { id: 'site-photos', label: dict.siteProgress, group: 'Engineering' },
     { id: 'daily-hazira', label: dict.dailyHazira, counter: presentToday, group: 'Workforce' },
     { id: 'boq', label: dict.boqStatement, directorOnly: true, group: 'Commercial' },
+    { id: 'cash-flow', label: dict.cashFlow, directorOnly: true, group: 'Commercial' },
     { id: 'workforce-payroll', label: dict.workersPayroll, counter: (state.employees || []).length, directorOnly: true, group: 'Workforce' },
     { id: 'flat-booking', label: dict.flatBooking, counter: (state.flats || []).length, directorOnly: true, group: 'Commercial' },
     { id: 'supplier-khata', label: dict.supplierKhata, counter: (state.suppliers || []).length, directorOnly: true, group: 'Commercial' }

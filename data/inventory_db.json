@@ -24,10 +24,10 @@
       "mode": "hybrid",
       "username": "amitus",
       "phone": "09863177877",
-      "password": "scrypt:6cc07a57df62609df113271f8e12caf4:1b9af2a240c212d99e46141c702c82a7c116a1e654f69a3c2b1354622e6ac0beab63daf8a0c2d4374b6bfe50650928cefe0f64d2220c4ae2117baea60d290152",
-      "pin": "scrypt:2ae9ecca7ed449e1429d10f1d64a092f:5a2dee6c0f108b031ca7b8310b1ed96ddccd46d0425240212d7754784fe28b8ea2e8b6274ee9702fbcdac368c8c5f29cbafa409fc41ed1c63baadb96b5b4f07d",
+      "password": "scrypt:099300ca2a84c17d5cbcc3c69a0adc89:5f909473ecf94f5947c88cc3e18e660e77755800bab319bc91e9b07a7af12ce15c5e0966322c984aa48c796638d68fe0ee8de0fd65fbb6f2c5d8319f27fef7e4",
+      "pin": "scrypt:e67c59cb72c7e9746b2e4604ab7d925d:1ba892adefbe7a4116e33a3aa95789e4d5896eee1888c49ebac024fb0436bd4f3fcf8ac2777772874dc5d836bc116615d179f1495eec877edffd24c4222cae28",
       "directorName": "Santanu Bhaumik",
-      "supervisorPin": "scrypt:1d758f4a2fd931bbc724117e7f55c66d:0cfd404ba9b31ff5df84e9d960a39f22fe2f8f9effc2bbf0eea7ac7a0a429534f5f7095e1cfb64045ef25917b4d029ccfa89d8bc25680eb148c356072ff3823f"
+      "supervisorPin": "scrypt:0ba79a0617abf09a14d1ae2f6c610671:42705f787f4afe897ba259f73e9cbd8a505d7ca59c39e468a1bb4e84bda68a9c22037b902cb9e2a3ace844c03a20fa2fdd9595eecb27109c3de058059ae51c3f"
     }
   },
   "projects": [
@@ -105,9 +105,9 @@
     },
     {
       "id": "proj_yard",
-      "name": "Amitus Central Logistics & Material Depot",
+      "name": "Amitus Central Godown & Material Depot",
       "code": "ACD-AGTL",
-      "type": "Central Yard",
+      "type": "Central Yard / Godown",
       "location": "Central Staging Yard, Agartala, Tripura",
       "status": "Active",
       "constructionPhase": "Bulk Storage & Material Staging",
@@ -125,7 +125,8 @@
       "geoLat": 23.8215,
       "geoLng": 91.301,
       "geoRadiusMeters": 250,
-      "notes": "Central staging yard for bulk cement, TMT rebars, river sand, and heavy machinery."
+      "notes": "Central staging yard for bulk cement, TMT rebars, river sand, and heavy machinery.",
+      "isGodown": true
     }
   ],
   "employees": [
@@ -406,7 +407,9 @@
       "locationInSite": "Shed 1, Ground Staging Area",
       "lastRestocked": "2026-11-18T10:30:00Z",
       "notes": "Batch #UT-8849. Grade 53 equivalent strength.",
-      "unitRate": 340
+      "unitRate": 340,
+      "division": "Civil Items",
+      "openingStock": 480
     },
     {
       "id": "item_2",
@@ -423,7 +426,9 @@
       "locationInSite": "Open Yard Yard-B Steel Bay",
       "lastRestocked": "2026-11-15T14:00:00Z",
       "notes": "For 9th and 10th slab cast. Fe550D High ductility.",
-      "unitRate": 61800
+      "unitRate": 61800,
+      "division": "Civil Items",
+      "openingStock": 14.5
     },
     {
       "id": "item_3",
@@ -440,7 +445,9 @@
       "locationInSite": "Aggregate Pit 1",
       "lastRestocked": "2026-11-12T09:15:00Z",
       "notes": "Screened silt-free sand for RCC casting.",
-      "unitRate": 7600
+      "unitRate": 7600,
+      "division": "Civil Items",
+      "openingStock": 6
     },
     {
       "id": "item_4",
@@ -457,7 +464,9 @@
       "locationInSite": "Aggregate Pit 2",
       "lastRestocked": "2026-11-14T11:45:00Z",
       "notes": "Angular graded granite stones for M25 mix.",
-      "unitRate": 3700
+      "unitRate": 3700,
+      "division": "Civil Items",
+      "openingStock": 9
     },
     {
       "id": "item_5",
@@ -474,7 +483,9 @@
       "locationInSite": "Villa Plot #1 to #6 Staging",
       "lastRestocked": "2026-11-16T16:20:00Z",
       "notes": "High compressive strength red burnt bricks.",
-      "unitRate": 8200
+      "unitRate": 8200,
+      "division": "Civil Items",
+      "openingStock": 23
     },
     {
       "id": "item_6",
@@ -491,7 +502,9 @@
       "locationInSite": "Plumbing Store Room A",
       "lastRestocked": "2026-11-10T12:00:00Z",
       "notes": "10 ft lengths. Pressure tested for hot water lines.",
-      "unitRate": 265
+      "unitRate": 265,
+      "division": "Plumbing",
+      "openingStock": 180
     },
     {
       "id": "item_7",
@@ -508,7 +521,9 @@
       "locationInSite": "Electrical Secure Lockup",
       "lastRestocked": "2026-11-17T15:10:00Z",
       "notes": "90m coils. Flame retardant low smoke.",
-      "unitRate": 2350
+      "unitRate": 2350,
+      "division": "Electrical",
+      "openingStock": 42
     },
     {
       "id": "item_8",
@@ -525,7 +540,9 @@
       "locationInSite": "Villa 12 Covered Shed",
       "lastRestocked": "2026-11-20T19:49:56.562Z",
       "notes": "LOW STOCK WARNING! Needed for Villa 7-10 plastering.",
-      "unitRate": 335
+      "unitRate": 335,
+      "division": "Civil Items",
+      "openingStock": 80
     },
     {
       "id": "item_9",
@@ -542,7 +559,9 @@
       "locationInSite": "Basement Paint Locker",
       "lastRestocked": "2026-11-19T13:40:00Z",
       "notes": "For south and west facade weatherproof coat.",
-      "unitRate": 230
+      "unitRate": 230,
+      "division": "Colours",
+      "openingStock": 640
     },
     {
       "id": "item_10",
@@ -559,7 +578,9 @@
       "locationInSite": "Floor 2 Corridor Staging",
       "lastRestocked": "2026-11-14T17:00:00Z",
       "notes": "Statuaerio Marble pattern for atrium and commercial suites.",
-      "unitRate": 610
+      "unitRate": 610,
+      "division": "Civil Items",
+      "openingStock": 1250
     },
     {
       "id": "item_11",
@@ -576,7 +597,9 @@
       "locationInSite": "Terrace Chemical Store",
       "lastRestocked": "2026-11-11T10:00:00Z",
       "notes": "For roof screed and wet area waterproofing.",
-      "unitRate": 110
+      "unitRate": 110,
+      "division": "Civil Items",
+      "openingStock": 240
     },
     {
       "id": "item_12",
@@ -593,7 +616,9 @@
       "locationInSite": "Bay 3 (Under Gantry Crane)",
       "lastRestocked": "2026-11-17T09:30:00Z",
       "notes": "Central safety buffer stock. Ready for dispatch to sites.",
-      "unitRate": 62500
+      "unitRate": 62500,
+      "division": "Civil Items",
+      "openingStock": 11
     },
     {
       "id": "item_13",
@@ -610,7 +635,9 @@
       "locationInSite": "Warehouse Shed 1 (Moisture-proof)",
       "lastRestocked": "2026-11-19T08:00:00Z",
       "notes": "Central bulk stock for weekly site distributions.",
-      "unitRate": 340
+      "unitRate": 340,
+      "division": "Civil Items",
+      "openingStock": 450
     },
     {
       "id": "item_14",
@@ -627,10 +654,100 @@
       "locationInSite": "Covered Timber Racks",
       "lastRestocked": "2026-11-13T14:30:00Z",
       "notes": "Film-faced shuttering plywood sheets for RCC formwork.",
-      "unitRate": 2050
+      "unitRate": 2050,
+      "division": "Civil Items",
+      "openingStock": 160
+    },
+    {
+      "id": "item_15",
+      "projectId": "proj_plaza",
+      "name": "Jaquar Florentine Single Lever Wall Mixer (CP)",
+      "sku": "CPS-001",
+      "category": "CP & Sanitary",
+      "division": "CP & Sanitary",
+      "unit": "Pieces/Nos",
+      "openingStock": 24,
+      "quantity": 24,
+      "minStockAlert": 6,
+      "unitRate": 4850,
+      "deliveryETA": "In Stock",
+      "supplier": "Tripura Bath & Sanitary Emporium",
+      "locationInSite": "Damini Finishing Store Room",
+      "lastRestocked": "2026-11-18T10:00:00.000Z",
+      "notes": "For 2nd and 3rd floor attached bathrooms"
+    },
+    {
+      "id": "item_16",
+      "projectId": "proj_yard",
+      "name": "Godrej SS 304 Mortise Door Lock & Hinges Set",
+      "sku": "HRD-001",
+      "category": "Tools & Hardware",
+      "division": "Hardware",
+      "unit": "Pieces/Nos",
+      "openingStock": 60,
+      "quantity": 60,
+      "minStockAlert": 15,
+      "unitRate": 1450,
+      "deliveryETA": "In Stock",
+      "supplier": "Agartala Hardware Syndicate",
+      "locationInSite": "Godown Rack B2",
+      "lastRestocked": "2026-11-18T10:30:00.000Z",
+      "notes": "Godown bulk buffer for G+4 & Damini flats"
     }
   ],
   "transactions": [
+    {
+      "id": "tx_d80bb7c6",
+      "date": "2026-12-11T06:51:57.759Z",
+      "type": "DEALING",
+      "dealType": "Contractor Dealing",
+      "partyName": "Test Carpenter Gang",
+      "itemId": "item_b132cc95",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_horizon",
+      "quantity": 15,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 3000,
+      "challanNo": "DEAL-7487",
+      "vehicleNo": "Contractor Dealing",
+      "receivedBy": "Test Carpenter Gang",
+      "notes": "Contractor Dealing (15 Pieces/Nos)"
+    },
+    {
+      "id": "tx_dd5b52c5",
+      "date": "2026-12-11T06:51:57.759Z",
+      "type": "TRANSFER",
+      "itemId": "item_1f815c47",
+      "toItemId": "item_b132cc95",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "toProjectId": "proj_horizon",
+      "quantity": 40,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 8000,
+      "challanNo": "TRF-4684",
+      "vehicleNo": "Site Logistics Truck",
+      "receivedBy": "Vikram Malhotra",
+      "notes": "Stock transfer (40 Pieces/Nos) to Amitus G+4 Residency (12 Flats)"
+    },
+    {
+      "id": "tx_36f86945",
+      "date": "2026-12-11T06:51:57.758Z",
+      "type": "INWARD",
+      "itemId": "item_1f815c47",
+      "itemName": "Temp Test Hinges Box",
+      "projectId": "proj_yard",
+      "quantity": 100,
+      "unit": "Pieces/Nos",
+      "unitRate": 200,
+      "totalValue": 20000,
+      "challanNo": "INITIAL-STOCK",
+      "vehicleNo": "Direct Entry",
+      "receivedBy": "System Admin",
+      "notes": "Initial material stock entry"
+    },
     {
       "id": "tx_c27d4ca4",
       "date": "2026-11-20T19:49:56.570Z",
@@ -1435,6 +1552,137 @@
       "imageUrl": "logo.jpg",
       "caption": "10-inch exterior walls laid with rich 1:5 cement mortar and RCC lintel band for seismic stability.",
       "showcaseOnHome": false
+    }
+  ],
+  "siteExpenses": [
+    {
+      "id": "exp_1",
+      "date": "2026-12-08",
+      "projectId": "proj_horizon",
+      "expenseType": "Extra Labour",
+      "categoryDetail": "Slab Casting Night Shift Helpers",
+      "title": "6 Extra Concrete Pumping & Vibrator Helpers",
+      "workerCount": 6,
+      "ratePerWorker": 650,
+      "amount": 3900,
+      "paymentMode": "Cash",
+      "paidTo": "Ramesh Mistri (Team)",
+      "receiptNo": "EL-AG4-101",
+      "remarks": "3rd Floor Slab casting overtime concrete pouring",
+      "recordedBy": "Santanu Bhaumik",
+      "createdAt": "2026-12-08T18:30:00.000Z"
+    },
+    {
+      "id": "exp_2",
+      "date": "2026-12-09",
+      "projectId": "proj_horizon",
+      "expenseType": "Extra Misc",
+      "categoryDetail": "Machinery Fuel & Tea/Snacks",
+      "title": "Diesel for Concrete Mixer & Needle Vibrator + Site Tea",
+      "workerCount": 0,
+      "ratePerWorker": 0,
+      "amount": 2450,
+      "paymentMode": "Cash",
+      "paidTo": "Site Petty Cash",
+      "receiptNo": "MSC-AG4-204",
+      "remarks": "20L Diesel + Evening refreshments for slab gang",
+      "recordedBy": "Vikram Malhotra",
+      "createdAt": "2026-12-09T17:15:00.000Z"
+    },
+    {
+      "id": "exp_3",
+      "date": "2026-12-09",
+      "projectId": "proj_villas",
+      "expenseType": "Extra Labour",
+      "categoryDetail": "Unloading & Shifting Gang",
+      "title": "5 Unloading Labour for 4,000 Red Clay Bricks",
+      "workerCount": 5,
+      "ratePerWorker": 600,
+      "amount": 3000,
+      "paymentMode": "Cash",
+      "paidTo": "Local Rickshaw / Loader Gang",
+      "receiptNo": "EL-ASR-089",
+      "remarks": "Stacking inside Dhaleswar villa plot",
+      "recordedBy": "Suresh Patil",
+      "createdAt": "2026-12-09T14:20:00.000Z"
+    },
+    {
+      "id": "exp_4",
+      "date": "2026-12-10",
+      "projectId": "proj_plaza",
+      "expenseType": "Extra Misc",
+      "categoryDetail": "Freight / Tempo Cartage",
+      "title": "E-Rickshaw & Tempo Transfer from Godown to Damini Site",
+      "workerCount": 0,
+      "ratePerWorker": 0,
+      "amount": 1650,
+      "paymentMode": "UPI",
+      "paidTo": "Bapi Saha (Carrier)",
+      "receiptNo": "MSC-ADR-312",
+      "remarks": "Shifted tiles spacer & waterproofing drums",
+      "recordedBy": "Rajesh Singhania",
+      "createdAt": "2026-12-10T11:45:00.000Z"
+    },
+    {
+      "id": "exp_5",
+      "date": "2026-12-10",
+      "projectId": "proj_yard",
+      "expenseType": "Extra Misc",
+      "categoryDetail": "Godown Security & Tarpaulin",
+      "title": "Heavy Tarpaulin Sheets & Waterproof Shed Repair",
+      "workerCount": 0,
+      "ratePerWorker": 0,
+      "amount": 4200,
+      "paymentMode": "Cash",
+      "paidTo": "Agartala Hardware Syndicate",
+      "receiptNo": "MSC-GDN-019",
+      "remarks": "Monsoon cover for cement stacks at Central Godown",
+      "recordedBy": "Mohan Lal",
+      "createdAt": "2026-12-10T16:00:00.000Z"
+    }
+  ],
+  "cashFlowEntries": [
+    {
+      "id": "cf_1",
+      "date": "2026-12-01",
+      "projectId": "all",
+      "flowType": "INFLOW",
+      "category": "Director Capital / Bank Deposit",
+      "description": "Monthly Working Capital Allocation — Shibnagar & Abhoynagar Sites",
+      "partyName": "Santanu Bhaumik (Director Account)",
+      "amount": 1200000,
+      "paymentMode": "Bank Transfer",
+      "refNo": "NEFT-AMITUS-1201",
+      "recordedBy": "Santanu Bhaumik",
+      "createdAt": "2026-12-01T10:00:00.000Z"
+    },
+    {
+      "id": "cf_2",
+      "date": "2026-12-05",
+      "projectId": "proj_yard",
+      "flowType": "OUTFLOW",
+      "category": "Godown Yard Rent & Logistics",
+      "description": "Central Godown Yard Monthly Rent & Crane Power Bill",
+      "partyName": "Central Staging Landlord / TSECL",
+      "amount": 28000,
+      "paymentMode": "Bank Transfer",
+      "refNo": "GDN-RENT-DEC",
+      "recordedBy": "Santanu Bhaumik",
+      "createdAt": "2026-12-05T12:15:00.000Z"
+    },
+    {
+      "id": "cf_3",
+      "date": "2026-12-07",
+      "projectId": "proj_horizon",
+      "flowType": "INFLOW",
+      "category": "Scrap / Empty Cement Bag Sale",
+      "description": "Sold 350 empty PPC cement bags & steel scrap offcuts",
+      "partyName": "Tripura Scrap Traders",
+      "amount": 8400,
+      "paymentMode": "Cash",
+      "refNo": "DEAL-SCRAP-07",
+      "recordedBy": "Vikram Malhotra",
+      "createdAt": "2026-12-07T16:40:00.000Z"
     }
   ]
 }

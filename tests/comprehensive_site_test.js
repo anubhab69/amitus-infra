@@ -281,9 +281,125 @@ async function runTestSuite() {
     }
 
     // ----------------------------------------------------
-    // TEST 10: Session Logout & Invalidation
+    // TEST 10: Stock Register (Opening/Dealing/Closing), Godown Transfers, Divisions & Cash Flow
     // ----------------------------------------------------
-    console.log('\n10. Testing Session Invalidation (Logout)...');
+    console.log('\n10. Testing Stock Register, 6 Divisions, Godown Transfers, Cash Flow & Extra Expenses...');
+    const unauthLedger = await makeRequest('GET', '/api/stock-ledger');
+    assert(unauthLedger.statusCode === 401, 'Unauthenticated GET /api/stock-ledger blocked with 401');
+
+    const unauthCash = await makeRequest('GET', '/api/cash-flow');
+    assert(unauthCash.statusCode === 401, 'Unauthenticated GET /api/cash-flow blocked with 401');
+
+    const unauthExp = await makeRequest('GET', '/api/site-expenses');
+    assert(unauthExp.statusCode === 401, 'Unauthenticated GET /api/site-expenses blocked with 401');
+
+    const dirLedger = await makeRequest('GET', '/api/stock-ledger', null, { Authorization: `Bearer ${dirToken}` });
+    assert(dirLedger.statusCode === 200 && Array.isArray(dirLedger.data.divisions) && dirLedger.data.divisions.length === 6, 'GET /api/stock-ledger returns all 6 material divisions');
+    const ledgerDivs = new Set(dirLedger.data.rows.map(r => r.division));
+    assert(
+      ['Civil Items', 'Plumbing', 'Electrical', 'Colours', 'Hardware', 'CP & Sanitary'].every(d => ledgerDivs.has(d)),
+      'Live inventory spans all 6 divisions (Civil Items, Plumbing, Electrical, Colours, Hardware, CP & Sanitary)'
+    );
+
+    // Create temporary Hardware item in Godown -> Transfer to Site -> Deal Stock -> Set Opening -> Delete cleanup
+    const tempItemRes = await makeRequest('POST', '/api/inventory', {
+      projectId: 'proj_yard',
+      name: 'Temp Test Hinges Box',
+      category: 'Tools & Hardware',
+      division: 'Hardware',
+      unit: 'Pieces/Nos',
+      openingStock: 100,
+      quantity: 100,
+      unitRate: 200
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(tempItemRes.statusCode === 201 && tempItemRes.data.item.division === 'Hardware', 'POST /api/inventory persists division & openingStock');
+    const tempId = tempItemRes.data.item.id;
+
+    const godownTransfer = await makeRequest('POST', '/api/transactions/transfer', {
+      sourceItemId: tempId,
+      targetProjectId: 'proj_horizon',
+      transferQty: 40
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(godownTransfer.statusCode === 200 && godownTransfer.data.sourceItem.quantity === 60 && godownTransfer.data.targetItem.quantity === 40, 'Godown -> Site transfer updates stock balances accurately');
+    const transferredSiteItemId = godownTransfer.data.targetItem.id;
+
+    const dealRes = await makeRequest('POST', '/api/transactions/dealing', {
+      itemId: transferredSiteItemId,
+      dealType: 'Contractor Dealing',
+      partyName: 'Test Carpenter Gang',
+      quantity: 15
+    }, { Authorization: `Bearer ${supToken}` });
+    assert(dealRes.statusCode === 200 && dealRes.data.item.quantity === 25, 'POST /api/transactions/dealing deducts dealt quantity accurately');
+
+    const supLedger = await makeRequest('GET', '/api/stock-ledger?projectId=proj_horizon&division=Hardware', null, { Authorization: `Bearer ${supToken}` });
+    const siteLedgerRow = supLedger.data.rows.find(r => r.itemId === transferredSiteItemId);
+    assert(
+      supLedger.statusCode === 200 && siteLedgerRow && siteLedgerRow.transferInQty === 40 && siteLedgerRow.dealingQty === 15 && siteLedgerRow.closingStock === 25,
+      'Supervisor stock ledger accurately tracks Transfer In (40), Dealing (15), and Closing Stock (25)'
+    );
+
+    // RBAC on financial endpoints
+    const supCashBlocked = await makeRequest('GET', '/api/cash-flow', null, { Authorization: `Bearer ${supToken}` });
+    assert(supCashBlocked.statusCode === 403, 'Supervisor GET /api/cash-flow rejected with 403 Forbidden');
+
+    const supExpBlocked = await makeRequest('GET', '/api/site-expenses', null, { Authorization: `Bearer ${supToken}` });
+    assert(supExpBlocked.statusCode === 403, 'Supervisor GET /api/site-expenses rejected with 403 Forbidden');
+
+    const supOpeningBlocked = await makeRequest('POST', '/api/stock/set-opening', { itemId: tempId, openingStock: 50 }, { Authorization: `Bearer ${supToken}` });
+    assert(supOpeningBlocked.statusCode === 403, 'Supervisor POST /api/stock/set-opening rejected with 403 Forbidden');
+
+    // Site-Wise Extra Labour & Extra Misc Expenses + Cash Flow CRUD
+    const addExpRes = await makeRequest('POST', '/api/site-expenses', {
+      projectId: 'proj_horizon',
+      expenseType: 'Extra Labour',
+      title: 'Test 4 Night Helpers',
+      workerCount: 4,
+      ratePerWorker: 600,
+      amount: 2400,
+      date: '2026-12-11'
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(addExpRes.statusCode === 201 && addExpRes.data.expense.amount === 2400, 'Director POST /api/site-expenses logs site extra labour');
+
+    const addCfRes = await makeRequest('POST', '/api/cash-flow', {
+      flowType: 'INFLOW',
+      projectId: 'proj_horizon',
+      category: 'Client Advance / Flat Receipt',
+      description: 'Test Advance Receipt',
+      amount: 50000,
+      date: '2026-12-11'
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(addCfRes.statusCode === 201 && addCfRes.data.entry.amount === 50000, 'Director POST /api/cash-flow logs cash inflow');
+
+    const dirCashRes = await makeRequest('GET', '/api/cash-flow', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      dirCashRes.statusCode === 200 &&
+      typeof dirCashRes.data.summary.totalInflow === 'number' &&
+      typeof dirCashRes.data.summary.totalOutflow === 'number' &&
+      typeof dirCashRes.data.summary.netCashFlow === 'number' &&
+      dirCashRes.data.summary.extraLabourTotal >= 2400 &&
+      Array.isArray(dirCashRes.data.siteBreakdown),
+      'Director GET /api/cash-flow calculates Inflow, Outflow, Net Cash Flow, Extra Labour, Extra Misc & Site Breakdown'
+    );
+
+    const stockCsv = await makeRequest('GET', '/api/export/csv?type=stock-ledger', null, { Authorization: `Bearer ${dirToken}` });
+    assert(stockCsv.statusCode === 200 && stockCsv.text.includes('Opening Stock') && stockCsv.text.includes('Closing Stock'), 'Stock Register CSV export succeeds');
+
+    const cfCsv = await makeRequest('GET', '/api/export/csv?type=cash-flow', null, { Authorization: `Bearer ${dirToken}` });
+    assert(cfCsv.statusCode === 200 && cfCsv.text.includes('Flow Type'), 'Cash Flow CSV export succeeds');
+
+    const cfCsvSupBlocked = await makeRequest('GET', '/api/export/csv?type=cash-flow', null, { Authorization: `Bearer ${supToken}` });
+    assert(cfCsvSupBlocked.statusCode === 403, 'Supervisor cash-flow CSV export rejected with 403');
+
+    // Clean up temporary stock, site expense, and cash flow records
+    if (addExpRes.data?.expense?.id) await makeRequest('DELETE', `/api/site-expenses/${addExpRes.data.expense.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    if (addCfRes.data?.entry?.id) await makeRequest('DELETE', `/api/cash-flow/${addCfRes.data.entry.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    await makeRequest('DELETE', `/api/inventory/${transferredSiteItemId}`, null, { Authorization: `Bearer ${dirToken}` });
+    await makeRequest('DELETE', `/api/inventory/${tempId}`, null, { Authorization: `Bearer ${dirToken}` });
+
+    // ----------------------------------------------------
+    // TEST 11: Session Logout & Invalidation
+    // ----------------------------------------------------
+    console.log('\n11. Testing Session Invalidation (Logout)...');
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 
