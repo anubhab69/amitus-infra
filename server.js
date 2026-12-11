@@ -1385,9 +1385,9 @@ const server = http.createServer(async (req, res) => {
           }, { 'Set-Cookie': buildSessionCookie(req, token, remember) });
         }
 
-        // 2. Check Site Supervisor Credentials (explicit supervisor username required)
+        // 2. Check Site Supervisor Credentials (explicit configured supervisor username required)
         const supUser = (authConfig.supervisorUsername || 'supervisor').trim().toLowerCase();
-        const validSupervisorUser = u === supUser || u === 'supervisor';
+        const validSupervisorUser = u === supUser;
         const validSupervisorPin = verifySecret(p, storedSupPin);
 
         if ((!reqRole || reqRole === 'supervisor') && validSupervisorUser && validSupervisorPin) {
@@ -1665,6 +1665,18 @@ const server = http.createServer(async (req, res) => {
         const hadNewPin = Boolean(body.pin && body.pin.trim());
         let disabledDefaultPin = false;
 
+        if (body.supervisorUsername !== undefined) {
+          const nextSupUser = String(body.supervisorUsername || '').trim();
+          if (nextSupUser.length < 3) {
+            return sendJson(res, 400, { error: 'Supervisor username must be at least 3 characters long' });
+          }
+          const resolvedDirUser = String(body.username || authCfg.username || 'amitus').trim().toLowerCase();
+          if (nextSupUser.toLowerCase() === resolvedDirUser) {
+            return sendJson(res, 400, { error: 'Supervisor username cannot be the same as Owner username' });
+          }
+          authCfg.supervisorUsername = nextSupUser;
+        }
+
         if (body.username && body.username.trim()) authCfg.username = body.username.trim();
         if (hadNewPassword) authCfg.password = hashSecret(body.password.trim());
         if (hadNewPin) {
@@ -1763,6 +1775,7 @@ const server = http.createServer(async (req, res) => {
           ownerPasswordOnly: Boolean(authConfig.ownerPasswordOnly),
           idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
           username: authConfig.username || 'amitus',
+          ...(session.role === 'director' ? { supervisorUsername: authConfig.supervisorUsername || 'supervisor' } : {}),
           googleClientId: authConfig.googleClientId || '',
           googleEmail: authConfig.googleEmail || 'amitusinfra2014@gmail.com'
         };

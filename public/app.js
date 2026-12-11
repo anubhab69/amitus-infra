@@ -7542,6 +7542,7 @@ function openChangeCredentialsModal() {
   const userEl = document.getElementById('cred-username');
   const passEl = document.getElementById('cred-password');
   const pinEl = document.getElementById('cred-pin');
+  const supUserEl = document.getElementById('cred-supervisor-username');
   const supPinEl = document.getElementById('cred-supervisor-pin');
   const staffPinEl = document.getElementById('cred-staff-pin');
   const curPassEl = document.getElementById('cred-current-password');
@@ -7554,6 +7555,7 @@ function openChangeCredentialsModal() {
   if (userEl) userEl.value = auth.username || 'amitus';
   if (passEl) passEl.value = '';
   if (pinEl) pinEl.value = '';
+  if (supUserEl) supUserEl.value = auth.supervisorUsername || 'supervisor';
   if (supPinEl) supPinEl.value = '';
   if (staffPinEl) staffPinEl.value = '';
   if (curPassEl) curPassEl.value = '';
@@ -7713,6 +7715,7 @@ async function submitChangeCredentials(e) {
   const username = document.getElementById('cred-username')?.value.trim();
   const password = document.getElementById('cred-password')?.value.trim();
   const pin = document.getElementById('cred-pin')?.value.trim();
+  const supervisorUsername = document.getElementById('cred-supervisor-username')?.value.trim();
   const supervisorPin = document.getElementById('cred-supervisor-pin')?.value.trim();
   const staffPin = document.getElementById('cred-staff-pin')?.value.trim();
   const currentPassword = document.getElementById('cred-current-password')?.value.trim();
@@ -7725,6 +7728,12 @@ async function submitChangeCredentials(e) {
   if (!username) {
     showToast('Director username cannot be empty.', 'warning');
     document.getElementById('cred-username')?.focus();
+    return;
+  }
+
+  if (!supervisorUsername || supervisorUsername.length < 3) {
+    showToast('Supervisor username must be at least 3 characters long.', 'warning');
+    document.getElementById('cred-supervisor-username')?.focus();
     return;
   }
 
@@ -7757,6 +7766,7 @@ async function submitChangeCredentials(e) {
 
   const payload = {
     username,
+    supervisorUsername,
     currentPassword,
     ownerPasswordOnly,
     idleTimeoutMinutes,

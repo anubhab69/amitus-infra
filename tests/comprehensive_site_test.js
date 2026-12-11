@@ -337,6 +337,23 @@ async function runTestSuite() {
       assert(revokeRes.statusCode === 200, 'Director can revoke an individual active device session');
     }
 
+    // Supervisor custom username + password/PIN management (Owner-controlled)
+    const supCollisionBlocked = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', supervisorUsername: 'amitus' }, { Authorization: `Bearer ${dirToken}` });
+    assert(supCollisionBlocked.statusCode === 400, 'Supervisor username colliding with Owner username is rejected with 400');
+
+    const supRenameRes = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', supervisorUsername: 'munshi_shib', supervisorPin: '739152' }, { Authorization: `Bearer ${dirToken}` });
+    assert(supRenameRes.statusCode === 200, 'Owner updates Supervisor username and password/PIN cleanly');
+
+    const oldSupUserBlocked = await makeRequest('POST', '/api/auth/login', { username: 'supervisor', pin: '739152' }, { 'x-forwarded-for': '198.51.100.84' });
+    assert(oldSupUserBlocked.statusCode === 401, 'Old default supervisor username is REJECTED after Supervisor username change');
+
+    const newSupCredOk = await makeRequest('POST', '/api/auth/login', { username: 'munshi_shib', pin: '739152' }, { 'x-forwarded-for': '198.51.100.85' });
+    assert(newSupCredOk.statusCode === 200 && newSupCredOk.data.role === 'supervisor', 'Supervisor logs in cleanly with new custom username & password/PIN');
+    if (newSupCredOk.data?.token) {
+      await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${newSupCredOk.data.token}` });
+    }
+    await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', supervisorUsername: 'supervisor' }, { Authorization: `Bearer ${dirToken}` });
+
     // Restore balanced mode cleanly in isolated DB
     const restoreDefault = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', password: 'amitus2001', pin: '778771', ownerPasswordOnly: false }, { Authorization: `Bearer ${dirToken}` });
     assert(restoreDefault.statusCode === 200, 'Credentials & balanced mode restored cleanly in hashed form');

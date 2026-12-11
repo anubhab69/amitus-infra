@@ -1709,12 +1709,18 @@
             <span>👷 Site Supervisor / Munshi Credentials (Field Access)</span>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">New Supervisor PIN (Min 6 non-sequential digits)</label>
-            <input type="password" id="cred-supervisor-pin" class="form-control" minlength="6" placeholder="Leave blank to keep current">
-            <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
-              Username is <code>supervisor</code>. Flat sales and financial ledgers stay hidden from supervisors.
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Supervisor Username</label>
+              <input type="text" id="cred-supervisor-username" class="form-control" value="supervisor" placeholder="e.g. supervisor" required>
             </div>
+            <div class="form-group">
+              <label class="form-label">New Supervisor Password / PIN (Min 6 chars)</label>
+              <input type="password" id="cred-supervisor-pin" class="form-control" minlength="6" placeholder="Leave blank to keep current">
+            </div>
+          </div>
+          <div style="font-size:0.725rem;color:var(--text-muted);margin-top:-0.25rem;margin-bottom:0.5rem;">
+            Flat sales and financial ledgers stay hidden from supervisors. Changing Supervisor Username immediately disables the old username.
           </div>
 
           <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.1rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
