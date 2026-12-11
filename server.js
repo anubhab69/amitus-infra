@@ -822,7 +822,7 @@ function computeStats(db) {
 }
 
 // 9:00 PM Daily WhatsApp Operations Briefing Generator
-function generateDailyWhatsAppBrief(db, customDate = null) {
+function generateDailyWhatsAppBrief(db, customDate = null, portalUrl = null) {
   const dateObj = customDate ? new Date(customDate) : new Date();
   const dateStr = dateObj.toISOString().split('T')[0];
   const formattedDate = dateObj.toLocaleDateString('en-IN', {
@@ -912,9 +912,10 @@ function generateDailyWhatsAppBrief(db, customDate = null) {
     msg += '• All inventory levels healthy across all sites.\n';
   }
 
+  const resolvedPortalUrl = portalUrl || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
   msg += '------------------------------------------\n';
   msg += '_Generated automatically by Amitus Infra Site Command System_\n';
-  msg += '🌐 Portal: http://localhost:3000';
+  msg += `🌐 Portal: ${resolvedPortalUrl}`;
 
   const targetPhone = (db.settings && db.settings.phone ? db.settings.phone.replace(/[^0-9]/g, '') : '919863177877');
   const cleanPhone = targetPhone.startsWith('91') ? targetPhone : ('91' + targetPhone.replace(/^0+/, ''));
@@ -1549,17 +1550,20 @@ const server = http.createServer(async (req, res) => {
 
       // 1b. 9:00 PM WhatsApp Daily Operations Brief
       if (pathname === '/api/daily-report') {
+        const reqProto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+        const reqHost = req.headers['x-forwarded-host'] || req.headers.host;
+        const dynamicPortalUrl = reqHost ? `${reqProto}://${reqHost}` : null;
         if (method === 'GET') {
           loadDatabase();
           const targetDate = parsedUrl.query.date || null;
-          const report = generateDailyWhatsAppBrief(dbCache, targetDate);
+          const report = generateDailyWhatsAppBrief(dbCache, targetDate, dynamicPortalUrl);
           return sendJson(res, 200, { success: true, report });
         }
         if (method === 'POST') {
           loadDatabase();
           const body = await parseJsonBody(req);
           const targetDate = body.date || null;
-          const report = generateDailyWhatsAppBrief(dbCache, targetDate);
+          const report = generateDailyWhatsAppBrief(dbCache, targetDate, dynamicPortalUrl);
           const reportDir = path.join(DATA_DIR, 'daily_reports');
           if (!fs.existsSync(reportDir)) fs.mkdirSync(reportDir, { recursive: true });
           const reportFile = path.join(reportDir, `report_${report.date}.json`);

@@ -609,9 +609,97 @@ async function runTestSuite() {
     }
 
     // ----------------------------------------------------
-    // TEST 12: Session Logout & Invalidation
+    // TEST 12: Full Operational CRUD Regression (Projects, Presets, Payroll, Booking, Suppliers, Daily Brief)
     // ----------------------------------------------------
-    console.log('\n12. Testing Session Invalidation (Logout)...');
+    console.log('\n12. Testing Full Operational CRUD Regression...');
+    // Presets & Quick-Add
+    const presetsRes = await makeRequest('GET', '/api/presets', null, { Authorization: `Bearer ${dirToken}` });
+    assert(presetsRes.statusCode === 200 && Array.isArray(presetsRes.data) && presetsRes.data.length === 30, 'GET /api/presets returns all 30 material presets');
+
+    const firstPresetId = presetsRes.data[0].id;
+    const quickAddRes = await makeRequest('POST', '/api/inventory/quick-add-preset', {
+      presetId: firstPresetId,
+      projectId: 'proj_horizon',
+      quantity: 25
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(quickAddRes.statusCode === 200 || quickAddRes.statusCode === 201, 'POST /api/inventory/quick-add-preset adds preset stock cleanly');
+    const qaItemId = quickAddRes.data.item.id;
+    const qaStartQty = quickAddRes.data.item.quantity;
+
+    // Quick-Adjust (+/-) & Inward/Outward & Set-Opening
+    const adjRes = await makeRequest('POST', `/api/inventory/${qaItemId}/quick-adjust`, { delta: 5, reason: 'Regression check' }, { Authorization: `Bearer ${dirToken}` });
+    assert(adjRes.statusCode === 200 && adjRes.data.newQty === qaStartQty + 5, 'POST /api/inventory/:id/quick-adjust increments stock cleanly');
+
+    const inwRes = await makeRequest('POST', '/api/transactions/inward', { itemId: qaItemId, quantity: 10, challanNo: 'CH-REG-01' }, { Authorization: `Bearer ${dirToken}` });
+    assert(inwRes.statusCode === 200 && inwRes.data.item.quantity === qaStartQty + 15, 'POST /api/transactions/inward records inward stock slip cleanly');
+
+    const outRes = await makeRequest('POST', '/api/transactions/outward', { itemId: qaItemId, quantity: 5, receivedBy: 'Slab Team' }, { Authorization: `Bearer ${dirToken}` });
+    assert(outRes.statusCode === 200 && outRes.data.item.quantity === qaStartQty + 10, 'POST /api/transactions/outward deducts issued stock cleanly');
+
+    const overOutRes = await makeRequest('POST', '/api/transactions/outward', { itemId: qaItemId, quantity: 999999 }, { Authorization: `Bearer ${dirToken}` });
+    assert(overOutRes.statusCode === 400, 'Over-issuing stock beyond balance is rejected with 400');
+
+    const openRes = await makeRequest('POST', '/api/stock/set-opening', { itemId: qaItemId, openingStock: 200 }, { Authorization: `Bearer ${dirToken}` });
+    assert(openRes.statusCode === 200 && openRes.data.item.openingStock === 200, 'Director POST /api/stock/set-opening updates opening balance cleanly');
+
+    // Projects CRUD + quick-staff
+    const projCreate = await makeRequest('POST', '/api/projects', { name: 'Test Annex Site', code: 'TAX-01', location: 'Agartala' }, { Authorization: `Bearer ${dirToken}` });
+    assert(projCreate.statusCode === 201 && projCreate.data.project.code === 'TAX-01', 'Director POST /api/projects creates new site cleanly');
+    const tmpProjId = projCreate.data.project.id;
+
+    const projStaffAdj = await makeRequest('POST', `/api/projects/${tmpProjId}/quick-staff`, { delta: 3 }, { Authorization: `Bearer ${dirToken}` });
+    assert(projStaffAdj.statusCode === 200 && projStaffAdj.data.project.staffDeployed === 3, 'POST /api/projects/:id/quick-staff updates headcount cleanly');
+
+    const projDel = await makeRequest('DELETE', `/api/projects/${tmpProjId}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(projDel.statusCode === 200, 'Director DELETE /api/projects/:id removes test site cleanly');
+
+    // Payroll CRUD
+    const payCreate = await makeRequest('POST', '/api/payroll', { employeeId: emp1Id, amount: 15000, type: 'Salary Payout', paymentMode: 'UPI / PhonePe' }, { Authorization: `Bearer ${dirToken}` });
+    assert(payCreate.statusCode === 201 && payCreate.data.payment.amount === 15000, 'Director POST /api/payroll logs salary disbursement');
+    const payList = await makeRequest('GET', `/api/payroll?employeeId=${emp1Id}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(payList.statusCode === 200 && payList.data.some(p => p.id === payCreate.data.payment.id), 'GET /api/payroll retrieves employee salary record');
+    const payDel = await makeRequest('DELETE', `/api/payroll/${payCreate.data.payment.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(payDel.statusCode === 200, 'DELETE /api/payroll/:id cleans up disbursement');
+
+    // Flat Create -> Book -> Milestone Paid -> Delete
+    const regFlatRes = await makeRequest('POST', '/api/flats', {
+      projectId: 'proj_horizon', flatNumber: 'D-404', floor: '4th Floor', bhk: '3BHK', areaSqFt: 1520, basePrice: 7000000, facing: 'West'
+    }, { Authorization: `Bearer ${dirToken}` });
+    const regFlatId = regFlatRes.data.flat.id;
+    const bookRes = await makeRequest('POST', `/api/flats/${regFlatId}/book`, {
+      buyerName: 'Ananya Sen', buyerPhone: '9862000111', agreedPrice: 6800000, advancePaid: 680000
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(bookRes.statusCode === 200 && bookRes.data.flat.status === 'booked' && bookRes.data.flat.milestones[0].status === 'paid', 'POST /api/flats/:id/book books flat and marks booking advance paid');
+
+    const msPayRes = await makeRequest('POST', `/api/flats/${regFlatId}/milestone`, { milestoneId: 'm2', status: 'paid', ref: 'NEFT-9981' }, { Authorization: `Bearer ${dirToken}` });
+    assert(msPayRes.statusCode === 200 && msPayRes.data.flat.milestones[1].status === 'paid', 'POST /api/flats/:id/milestone marks milestone installment paid');
+    await makeRequest('DELETE', `/api/flats/${regFlatId}`, null, { Authorization: `Bearer ${dirToken}` });
+
+    // Suppliers & Vendor Bills CRUD + Payment
+    const supCreate = await makeRequest('POST', '/api/suppliers', { name: 'Tripura Steel House', category: 'Steel & TMT', phone: '9436100100' }, { Authorization: `Bearer ${dirToken}` });
+    assert(supCreate.statusCode === 201 && supCreate.data.supplier.name === 'Tripura Steel House', 'POST /api/suppliers registers supplier');
+    const tmpSupId = supCreate.data.supplier.id;
+
+    const billCreate = await makeRequest('POST', '/api/vendor-bills', {
+      supplierId: tmpSupId, projectId: 'proj_horizon', invoiceNumber: 'INV-REG-77', totalAmount: 100000, paidAmount: 40000
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(billCreate.statusCode === 201 && billCreate.data.bill.balanceAmount === 60000 && billCreate.data.bill.status === 'partial', 'POST /api/vendor-bills logs partial supplier bill');
+    const tmpBillId = billCreate.data.bill.id;
+
+    const billPay = await makeRequest('POST', `/api/vendor-bills/${tmpBillId}/pay`, { amount: 60000, mode: 'Bank Transfer' }, { Authorization: `Bearer ${dirToken}` });
+    assert(billPay.statusCode === 200 && billPay.data.bill.balanceAmount === 0 && billPay.data.bill.status === 'paid', 'POST /api/vendor-bills/:id/pay settles remaining vendor balance');
+    await makeRequest('DELETE', `/api/suppliers/${tmpSupId}`, null, { Authorization: `Bearer ${dirToken}` });
+
+    // Daily Brief Snapshot & History
+    const briefSave = await makeRequest('POST', '/api/daily-report', {}, { Authorization: `Bearer ${dirToken}` });
+    assert(briefSave.statusCode === 200 && briefSave.data.saved === true && briefSave.data.report.messageText.includes(`localhost:${TEST_PORT}`) && Boolean(briefSave.data.report.whatsappUrl), 'POST /api/daily-report generates and persists WhatsApp brief with dynamic portal URL');
+    const briefHist = await makeRequest('GET', '/api/daily-report/history', null, { Authorization: `Bearer ${dirToken}` });
+    assert(briefHist.statusCode === 200 && Array.isArray(briefHist.data.history) && briefHist.data.history.length > 0, 'GET /api/daily-report/history returns saved daily brief snapshots');
+
+    // ----------------------------------------------------
+    // TEST 13: Session Logout & Invalidation
+    // ----------------------------------------------------
+    console.log('\n13. Testing Session Invalidation (Logout)...');
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 
