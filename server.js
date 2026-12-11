@@ -233,6 +233,89 @@ function saveDatabase() {
   }
 }
 
+/** Compute spherical Haversine distance in integer meters between two WGS84 points. */
+function calculateDistanceMeters(lat1, lng1, lat2, lng2) {
+  const la1 = Number(lat1);
+  const lo1 = Number(lng1);
+  const la2 = Number(lat2);
+  const lo2 = Number(lng2);
+  if (![la1, lo1, la2, lo2].every(Number.isFinite)) return null;
+  if (Math.abs(la1) > 90 || Math.abs(la2) > 90 || Math.abs(lo1) > 180 || Math.abs(lo2) > 180) return null;
+
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(la2 - la1);
+  const dLng = toRad(lo2 - lo1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(la1)) * Math.cos(toRad(la2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
+/** Validate device coordinates and check geofence boundary for a project site. */
+function evaluateGeoAttendance(project, lat, lng, accuracy) {
+  const latNum = Number(lat);
+  const lngNum = Number(lng);
+  if (lat === undefined || lat === null || lng === undefined || lng === null || lat === '' || lng === '') {
+    return null;
+  }
+  if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || Math.abs(latNum) > 90 || Math.abs(lngNum) > 180) {
+    return null;
+  }
+
+  const accNum = accuracy !== undefined && accuracy !== null && accuracy !== '' && Number.isFinite(Number(accuracy))
+    ? Math.max(0, Math.round(Number(accuracy)))
+    : null;
+
+  const hasSiteFence = project && Number.isFinite(Number(project.geoLat)) && Number.isFinite(Number(project.geoLng));
+  const radiusMeters = project && Number(project.geoRadiusMeters) > 0 ? Math.round(Number(project.geoRadiusMeters)) : 200;
+  const distanceMeters = hasSiteFence ? calculateDistanceMeters(latNum, lngNum, project.geoLat, project.geoLng) : null;
+
+  let geoStatus = 'no-geofence';
+  if (distanceMeters !== null) {
+    geoStatus = distanceMeters <= radiusMeters ? 'verified' : 'outside';
+  }
+
+  return {
+    lat: Number(latNum.toFixed(6)),
+    lng: Number(lngNum.toFixed(6)),
+    accuracy: accNum,
+    distanceMeters,
+    radiusMeters: hasSiteFence ? radiusMeters : null,
+    geoStatus,
+    capturedAt: new Date().toISOString()
+  };
+}
+
+/** Compute effective daily rate for daily wage workers and salaried staff alike. */
+function resolveEmployeeDailyRate(emp, explicitRate) {
+  const raw = Number(explicitRate);
+  if (Number.isFinite(raw) && raw > 0) return raw;
+  if (!emp) return 650;
+  if (emp.wageType === 'Monthly Salary') {
+    const monthly = Number(emp.wageRate) || 0;
+    return monthly > 0 ? Math.round(monthly / 30) : 650;
+  }
+  return Number(emp.dailyWage || emp.wageRate) || 650;
+}
+
+/** Format current clock in IST hh:mm AM/PM. */
+function formatIstTime(dateObj = new Date()) {
+  return dateObj.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
+/** Strip wage amounts from attendance rows when returning data to Site Supervisors. */
+function sanitizeAttendanceForRole(list, role) {
+  if (role !== 'supervisor') return list || [];
+  return (list || []).map(({ wageRate, earned, ...rest }) => rest);
+}
+
 // Compute comprehensive real-time statistics including workforce, salary burn, and materials
 function computeStats(db) {
   let totalStockValue = 0;
@@ -386,6 +469,9 @@ function generateDailyWhatsAppBrief(db, customDate = null) {
   const dailyLabor = activeEmps.filter(e => e.wageType === 'Daily Wage');
   const salariedStaff = activeEmps.filter(e => e.wageType === 'Monthly Salary');
   const dailyWageCommitment = dailyLabor.reduce((acc, e) => acc + (Number(e.wageRate) || 0), 0);
+  const todayAtt = (db.attendance || []).filter(a => a.date === dateStr);
+  const todayPresent = todayAtt.filter(a => a.status === 'present' || a.status === 'half').length;
+  const todayGeoVerified = todayAtt.filter(a => a.geoStatus === 'verified').length;
 
   const todayPayments = salaryPayments.filter(p => p.date === dateStr || (p.date && p.date.startsWith(dateStr)));
   const todayPaidAmt = todayPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
@@ -410,6 +496,7 @@ function generateDailyWhatsAppBrief(db, customDate = null) {
   msg += '------------------------------------------\n';
   msg += '👷 *MANPOWER & ATTENDANCE SUMMARY*\n';
   msg += '• Total Active Workforce: ' + activeEmps.length + ' Personnel\n';
+  msg += '• Daily Attendance Marked: ' + todayPresent + ' / ' + activeEmps.length + ' (📍 ' + todayGeoVerified + ' GPS Geofence Verified)\n';
   msg += '• Daily Wage Laborers: ' + dailyLabor.length + ' on-site (Wage Burn: ₹ ' + dailyWageCommitment.toLocaleString('en-IN') + '/day)\n';
   msg += '• Permanent Staff: ' + salariedStaff.length + ' (Supervisors & Engineers)\n';
   msg += '*Site Roster Breakdown:*\n' + siteStaffLines + '\n\n';
@@ -630,6 +717,7 @@ const server = http.createServer(async (req, res) => {
           pathname === '/api/vendor-bills' || pathname.startsWith('/api/vendor-bills/') ||
           (pathname === '/api/projects' && method !== 'GET') ||
           (pathname.startsWith('/api/projects/') && !pathname.endsWith('/quick-staff') && method !== 'GET') ||
+          (pathname.startsWith('/api/attendance/') && method === 'DELETE') ||
           (pathname.startsWith('/api/inventory/') && method === 'DELETE') ||
           (pathname === '/api/export/csv' && ['employees', 'payroll'].includes(parsedUrl.query.type))
         );
@@ -905,7 +993,8 @@ const server = http.createServer(async (req, res) => {
               phone: e.phone,
               role: e.role,
               trade: e.trade || e.role,
-              siteId: e.siteId,
+              assignedProjectId: e.assignedProjectId || e.projectId,
+              siteId: e.assignedProjectId || e.siteId || e.projectId,
               wageType: e.wageType,
               status: e.status
             })),
@@ -926,7 +1015,7 @@ const server = http.createServer(async (req, res) => {
               phone: s.phone
             })),
             vendorBills: [],
-            attendance: dbCache.attendance || [],
+            attendance: sanitizeAttendanceForRole(dbCache.attendance || [], 'supervisor'),
             sitePhotos: dbCache.sitePhotos || [],
             presets: presetsCache,
             stats: {
@@ -1058,6 +1147,9 @@ const server = http.createServer(async (req, res) => {
             targetCompletion: body.targetCompletion || '',
             budget: Number(body.budget) || 0,
             color: body.color || '#2563eb',
+            geoLat: Number.isFinite(Number(body.geoLat)) && body.geoLat !== '' ? Number(body.geoLat) : null,
+            geoLng: Number.isFinite(Number(body.geoLng)) && body.geoLng !== '' ? Number(body.geoLng) : null,
+            geoRadiusMeters: Number(body.geoRadiusMeters) > 0 ? Math.round(Number(body.geoRadiusMeters)) : 200,
             notes: body.notes || ''
           };
           dbCache.projects.unshift(newProject);
@@ -1076,11 +1168,21 @@ const server = http.createServer(async (req, res) => {
 
         if (method === 'PUT') {
           const body = await parseJsonBody(req);
-          dbCache.projects[projIndex] = {
+          const nextProj = {
             ...dbCache.projects[projIndex],
             ...body,
             id: projId
           };
+          if (body.geoLat !== undefined) {
+            nextProj.geoLat = Number.isFinite(Number(body.geoLat)) && body.geoLat !== '' ? Number(body.geoLat) : null;
+          }
+          if (body.geoLng !== undefined) {
+            nextProj.geoLng = Number.isFinite(Number(body.geoLng)) && body.geoLng !== '' ? Number(body.geoLng) : null;
+          }
+          if (body.geoRadiusMeters !== undefined) {
+            nextProj.geoRadiusMeters = Number(body.geoRadiusMeters) > 0 ? Math.round(Number(body.geoRadiusMeters)) : 200;
+          }
+          dbCache.projects[projIndex] = nextProj;
           saveDatabase();
           return sendJson(res, 200, { success: true, project: dbCache.projects[projIndex] });
         }
@@ -1232,7 +1334,7 @@ const server = http.createServer(async (req, res) => {
       }
 
 
-      // 5b. Daily Labor Attendance (হাজিরা / Hazira)
+      // 5b. Daily Labor & Staff Geo-Tracked Attendance (হাজিরা / Hazira)
       if (pathname === '/api/attendance') {
         if (method === 'GET') {
           let list = [...(dbCache.attendance || [])];
@@ -1242,6 +1344,10 @@ const server = http.createServer(async (req, res) => {
           if (parsedUrl.query.projectId && parsedUrl.query.projectId !== 'all') {
             list = list.filter(a => a.projectId === parsedUrl.query.projectId);
           }
+          if (parsedUrl.query.geoStatus && parsedUrl.query.geoStatus !== 'all') {
+            list = list.filter(a => (a.geoStatus || 'untracked') === parsedUrl.query.geoStatus);
+          }
+          list = sanitizeAttendanceForRole(list, currentSession.role);
           return sendJson(res, 200, { success: true, count: list.length, attendance: list });
         }
 
@@ -1249,38 +1355,170 @@ const server = http.createServer(async (req, res) => {
           const body = await parseJsonBody(req);
           const date = body.date || new Date().toISOString().slice(0, 10);
           const records = body.records || [];
+          const sharedGeo = body.deviceLocation || null;
 
           dbCache.attendance = dbCache.attendance || [];
           const empIds = new Set(records.map(r => r.employeeId));
+          const existingByEmp = new Map();
+          dbCache.attendance.forEach(a => {
+            if (a.date === date && empIds.has(a.employeeId)) {
+              existingByEmp.set(a.employeeId, a);
+            }
+          });
           dbCache.attendance = dbCache.attendance.filter(a => !(a.date === date && empIds.has(a.employeeId)));
+
+          const nowIst = formatIstTime();
 
           records.forEach(r => {
             const emp = dbCache.employees.find(e => e.id === r.employeeId);
-            const factor = r.status === 'present' ? 1.0 : (r.status === 'half' ? 0.5 : 0.0);
-            const rate = Number(r.wageRate) || (emp ? Number(emp.dailyWage) || 650 : 650);
+            const prev = existingByEmp.get(r.employeeId);
+            const projId = r.projectId || (emp ? (emp.assignedProjectId || emp.projectId) : 'proj_horizon');
+            const proj = dbCache.projects.find(p => p.id === projId);
+
+            const status = r.status || 'present';
+            const factor = status === 'present' ? 1.0 : (status === 'half' ? 0.5 : 0.0);
+            const rate = resolveEmployeeDailyRate(emp, r.wageRate);
             const ot = Number(r.overtimeHours) || 0;
             const otRate = (rate / 8) * 1.5;
             const earned = Math.round((rate * factor) + (ot * otRate));
 
+            const rawGeo = r.geo || (r.lat !== undefined && r.lng !== undefined ? r : sharedGeo);
+            const evaluatedGeo = rawGeo ? evaluateGeoAttendance(proj, rawGeo.lat, rawGeo.lng, rawGeo.accuracy) : null;
+            const checkInGeo = evaluatedGeo || (prev && prev.checkInGeo ? prev.checkInGeo : null);
+            const geoStatus = checkInGeo ? checkInGeo.geoStatus : (prev?.geoStatus || 'untracked');
+            const distanceMeters = checkInGeo ? checkInGeo.distanceMeters : (prev?.distanceMeters ?? null);
+
             dbCache.attendance.push({
-              id: 'att_' + crypto.randomBytes(4).toString('hex'),
-              date: date,
-              projectId: r.projectId || (emp ? emp.projectId : 'proj_horizon'),
+              id: prev ? prev.id : ('att_' + crypto.randomBytes(4).toString('hex')),
+              date,
+              projectId: projId,
               employeeId: r.employeeId,
               employeeName: emp ? emp.name : (r.employeeName || 'Worker'),
-              trade: emp ? emp.trade : (r.trade || 'Worker'),
-              status: r.status || 'present',
-              factor: factor,
+              trade: emp ? (emp.role || emp.trade) : (r.trade || 'Worker'),
+              wageType: emp ? emp.wageType : 'Daily Wage',
+              status,
+              factor,
               wageRate: rate,
               overtimeHours: ot,
-              earned: earned,
-              remarks: r.remarks || ''
+              earned,
+              remarks: r.remarks !== undefined ? r.remarks : (prev ? prev.remarks : ''),
+              checkInTime: (prev && prev.checkInTime) || (status !== 'absent' && checkInGeo ? nowIst : (prev?.checkInTime || null)),
+              checkInIso: (prev && prev.checkInIso) || (status !== 'absent' && checkInGeo ? new Date().toISOString() : null),
+              checkInGeo,
+              checkOutTime: prev?.checkOutTime || null,
+              checkOutIso: prev?.checkOutIso || null,
+              checkOutGeo: prev?.checkOutGeo || null,
+              geoStatus,
+              distanceMeters,
+              recordedBy: currentSession.user || currentSession.role
             });
           });
 
           saveDatabase();
-          return sendJson(res, 200, { success: true, message: `Saved attendance for ${records.length} workers on ${date}` });
+          const savedList = dbCache.attendance.filter(a => a.date === date && empIds.has(a.employeeId));
+          return sendJson(res, 200, {
+            success: true,
+            message: `Saved attendance for ${records.length} employees on ${date}`,
+            attendance: sanitizeAttendanceForRole(savedList, currentSession.role)
+          });
         }
+      }
+
+      if (pathname === '/api/attendance/geo-checkin' && method === 'POST') {
+        const body = await parseJsonBody(req);
+        const { employeeId, action = 'checkin', lat, lng, accuracy } = body;
+        if (!employeeId) {
+          return sendJson(res, 400, { success: false, error: 'employeeId is required' });
+        }
+
+        const emp = (dbCache.employees || []).find(e => e.id === employeeId);
+        if (!emp) {
+          return sendJson(res, 404, { success: false, error: 'Employee not found' });
+        }
+
+        const projId = body.projectId || emp.assignedProjectId || emp.projectId || 'proj_horizon';
+        const proj = (dbCache.projects || []).find(p => p.id === projId);
+        const geoInfo = evaluateGeoAttendance(proj, lat, lng, accuracy);
+
+        if (!geoInfo) {
+          return sendJson(res, 400, {
+            success: false,
+            error: 'Valid GPS latitude and longitude are required for geo-tracked attendance'
+          });
+        }
+
+        const date = body.date || new Date().toISOString().slice(0, 10);
+        const nowIso = new Date().toISOString();
+        const nowIst = formatIstTime();
+
+        dbCache.attendance = dbCache.attendance || [];
+        const existingIdx = dbCache.attendance.findIndex(a => a.date === date && a.employeeId === employeeId);
+        const prev = existingIdx >= 0 ? dbCache.attendance[existingIdx] : null;
+
+        const nextStatus = action === 'checkout'
+          ? (prev ? prev.status : (body.status || 'present'))
+          : (body.status || 'present');
+        const factor = nextStatus === 'present' ? 1.0 : (nextStatus === 'half' ? 0.5 : 0.0);
+        const rate = resolveEmployeeDailyRate(emp, body.wageRate);
+        const ot = body.overtimeHours !== undefined ? (Number(body.overtimeHours) || 0) : (prev ? (Number(prev.overtimeHours) || 0) : 0);
+        const otRate = (rate / 8) * 1.5;
+        const earned = Math.round((rate * factor) + (ot * otRate));
+
+        const updatedRecord = {
+          id: prev ? prev.id : ('att_' + crypto.randomBytes(4).toString('hex')),
+          date,
+          projectId: projId,
+          employeeId: emp.id,
+          employeeName: emp.name,
+          trade: emp.role || emp.trade || 'Worker',
+          wageType: emp.wageType || 'Daily Wage',
+          status: nextStatus,
+          factor,
+          wageRate: rate,
+          overtimeHours: ot,
+          earned,
+          remarks: body.remarks !== undefined ? body.remarks : (prev ? prev.remarks : ''),
+          checkInTime: action === 'checkin' ? nowIst : (prev?.checkInTime || nowIst),
+          checkInIso: action === 'checkin' ? nowIso : (prev?.checkInIso || nowIso),
+          checkInGeo: action === 'checkin' ? geoInfo : (prev?.checkInGeo || geoInfo),
+          checkOutTime: action === 'checkout' ? nowIst : (prev?.checkOutTime || null),
+          checkOutIso: action === 'checkout' ? nowIso : (prev?.checkOutIso || null),
+          checkOutGeo: action === 'checkout' ? geoInfo : (prev?.checkOutGeo || null),
+          geoStatus: action === 'checkin' ? geoInfo.geoStatus : (prev?.geoStatus || geoInfo.geoStatus),
+          distanceMeters: action === 'checkin' ? geoInfo.distanceMeters : (prev?.distanceMeters ?? geoInfo.distanceMeters),
+          recordedBy: currentSession.user || currentSession.role
+        };
+
+        if (existingIdx >= 0) {
+          dbCache.attendance[existingIdx] = updatedRecord;
+        } else {
+          dbCache.attendance.push(updatedRecord);
+        }
+
+        saveDatabase();
+        const safeRec = currentSession.role === 'supervisor'
+          ? (({ wageRate, earned, ...rest }) => rest)(updatedRecord)
+          : updatedRecord;
+
+        return sendJson(res, 200, {
+          success: true,
+          action,
+          record: safeRec,
+          geo: geoInfo,
+          projectName: proj ? proj.name : projId,
+          message: `${emp.name} ${action === 'checkout' ? 'Geo Checked-Out' : 'Geo Checked-In'} at ${nowIst} (${geoInfo.geoStatus === 'verified' ? `Inside Geofence • ${geoInfo.distanceMeters}m` : geoInfo.geoStatus === 'outside' ? `Outside Geofence • ${geoInfo.distanceMeters}m` : 'GPS Logged'})`
+        });
+      }
+
+      if (pathname.startsWith('/api/attendance/') && method === 'DELETE') {
+        const attId = pathname.replace('/api/attendance/', '');
+        const idx = (dbCache.attendance || []).findIndex(a => a.id === attId);
+        if (idx === -1) {
+          return sendJson(res, 404, { error: 'Attendance record not found' });
+        }
+        dbCache.attendance.splice(idx, 1);
+        saveDatabase();
+        return sendJson(res, 200, { success: true, message: 'Attendance record deleted' });
       }
 
       // 5c. Flat Units & Booking Management (G+4 Shibnagar & Damini)
@@ -2069,6 +2307,39 @@ const server = http.createServer(async (req, res) => {
           res.writeHead(200, {
             'Content-Type': 'text/csv; charset=utf-8',
             'Content-Disposition': `attachment; filename="salary_payroll_report_${new Date().toISOString().split('T')[0]}.csv"`,
+            ...SECURITY_HEADERS
+          });
+          return res.end(csv);
+        }
+
+        if (type === 'attendance') {
+          const includeWages = currentSession.role === 'director';
+          let rows = [...(dbCache.attendance || [])];
+          if (parsedUrl.query.date) {
+            rows = rows.filter(a => a.date === parsedUrl.query.date);
+          }
+          if (parsedUrl.query.projectId && parsedUrl.query.projectId !== 'all') {
+            rows = rows.filter(a => a.projectId === parsedUrl.query.projectId);
+          }
+
+          csv = 'Date,Employee ID,Employee Name,Role,Wage Type,Site Name,Status,Check-In Time,Check-In Lat,Check-In Lng,Distance From Site (m),Geofence Verification,Check-Out Time,Check-Out Lat,Check-Out Lng,Remarks'
+            + (includeWages ? ',Overtime Hrs,Daily Earned (INR)' : '')
+            + '\n';
+
+          rows.forEach(a => {
+            const p = dbCache.projects.find(proj => proj.id === a.projectId);
+            const inGeo = a.checkInGeo || {};
+            const outGeo = a.checkOutGeo || {};
+            const dist = a.distanceMeters !== null && a.distanceMeters !== undefined ? a.distanceMeters : '';
+            const safeRem = String(a.remarks || '').replace(/"/g, '""');
+            csv += `"${a.date}","${a.employeeId}","${a.employeeName || ''}","${a.trade || ''}","${a.wageType || 'Daily Wage'}","${p ? p.name : (a.projectId || '')}","${a.status}","${a.checkInTime || ''}","${inGeo.lat ?? ''}","${inGeo.lng ?? ''}","${dist}","${a.geoStatus || 'untracked'}","${a.checkOutTime || ''}","${outGeo.lat ?? ''}","${outGeo.lng ?? ''}","${safeRem}"`
+              + (includeWages ? `,${Number(a.overtimeHours) || 0},${Number(a.earned) || 0}` : '')
+              + '\n';
+          });
+
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': `attachment; filename="geo_attendance_report_${new Date().toISOString().split('T')[0]}.csv"`,
             ...SECURITY_HEADERS
           });
           return res.end(csv);

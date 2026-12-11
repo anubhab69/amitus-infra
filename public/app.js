@@ -33,6 +33,12 @@ const state = {
   attendance: [],
   sitePhotos: [],
   selectedHaziraDate: new Date().toISOString().slice(0, 10),
+  haziraWageFilter: 'all',
+  haziraGeoFilter: 'all',
+  haziraSearchQuery: '',
+  geoLocation: null,
+  geoCapturing: false,
+  geoError: null,
   activeEstimatorTab: "concrete",
   presets: [],
   stats: {},
@@ -2607,6 +2613,9 @@ async function submitProjectForm(e) {
     budget: Number(document.getElementById('project-budget').value) || 0,
     targetCompletion: document.getElementById('project-target-date').value,
     color: document.getElementById('project-color').value,
+    geoLat: document.getElementById('project-geo-lat')?.value.trim() || null,
+    geoLng: document.getElementById('project-geo-lng')?.value.trim() || null,
+    geoRadiusMeters: Number(document.getElementById('project-geo-radius')?.value) || 200,
     notes: document.getElementById('project-notes').value.trim()
   };
 
@@ -2660,9 +2669,29 @@ function editProjectModal(projectId) {
   document.getElementById('project-budget').value = p.budget || 0;
   document.getElementById('project-target-date').value = p.targetCompletion || '';
   document.getElementById('project-color').value = p.color || '#2563eb';
+  const geoLatEl = document.getElementById('project-geo-lat');
+  const geoLngEl = document.getElementById('project-geo-lng');
+  const geoRadEl = document.getElementById('project-geo-radius');
+  if (geoLatEl) geoLatEl.value = (p.geoLat !== null && p.geoLat !== undefined) ? p.geoLat : '';
+  if (geoLngEl) geoLngEl.value = (p.geoLng !== null && p.geoLng !== undefined) ? p.geoLng : '';
+  if (geoRadEl) geoRadEl.value = p.geoRadiusMeters || 200;
   document.getElementById('project-notes').value = p.notes || '';
 
   openModal('modal-add-project');
+}
+
+async function captureProjectFormGPS() {
+  showToast('Capturing current GPS coordinates...', 'info');
+  try {
+    const loc = await requestLiveDeviceGPS();
+    const latEl = document.getElementById('project-geo-lat');
+    const lngEl = document.getElementById('project-geo-lng');
+    if (latEl) latEl.value = loc.lat;
+    if (lngEl) lngEl.value = loc.lng;
+    showToast(`Captured site GPS (±${loc.accuracy}m accuracy)`, 'success');
+  } catch (err) {
+    showToast(`GPS capture failed: ${err.message}`, 'error');
+  }
 }
 
 // Export & Backup (Authenticated Blob Download)
@@ -4607,167 +4636,431 @@ _Generated via Amitus Infra Civil Estimator_`;
 }
 
 // ====================================================
-// 2. DAILY LABOR MUSTER ROLL (HAZIRA)
+// 2. GEO-TRACKED EMPLOYEE ATTENDANCE & MUSTER ROLL (HAZIRA)
 // ====================================================
+function haversineMeters(lat1, lng1, lat2, lng2) {
+  const la1 = Number(lat1);
+  const lo1 = Number(lng1);
+  const la2 = Number(lat2);
+  const lo2 = Number(lng2);
+  if (![la1, lo1, la2, lo2].every(Number.isFinite)) return null;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(la2 - la1);
+  const dLng = toRad(lo2 - lo1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(la1)) * Math.cos(toRad(la2)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function getEmployeeDailyRate(emp) {
+  if (!emp) return 650;
+  if (emp.wageType === 'Monthly Salary') {
+    const monthly = Number(emp.wageRate) || 0;
+    return monthly > 0 ? Math.round(monthly / 30) : 650;
+  }
+  return Number(emp.dailyWage || emp.wageRate) || 650;
+}
+
+function getSiteProjectForEmployee(emp) {
+  const pid = emp.assignedProjectId || emp.siteId || emp.projectId;
+  return state.projects.find(p => p.id === pid) || null;
+}
+
+function requestLiveDeviceGPS() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('GPS geolocation is not supported on this browser'));
+      return;
+    }
+
+    const onSuccess = (pos) => {
+      const loc = {
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lng: Number(pos.coords.longitude.toFixed(6)),
+        accuracy: Math.round(pos.coords.accuracy || 0),
+        capturedAt: new Date().toISOString()
+      };
+      state.geoLocation = loc;
+      state.geoError = null;
+      resolve(loc);
+    };
+
+    const onFail = (err) => {
+      state.geoError = err.message || 'Location permission denied';
+      reject(new Error(state.geoError));
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        // Fallback to network/Wi-Fi geolocation when high-accuracy GPS times out on desktop/indoors
+        if (err && err.code !== 1) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            onFail,
+            { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+          );
+          return;
+        }
+        onFail(err);
+      },
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 20000 }
+    );
+  });
+}
+
+async function captureHaziraGPS(silent = false) {
+  state.geoCapturing = true;
+  if (!silent) renderActiveTab();
+  try {
+    const loc = await requestLiveDeviceGPS();
+    state.geoCapturing = false;
+    if (!silent) {
+      showToast(`GPS locked: ${loc.lat}, ${loc.lng} (±${loc.accuracy}m)`, 'success');
+    }
+    renderActiveTab();
+    return loc;
+  } catch (err) {
+    state.geoCapturing = false;
+    if (!silent) showToast(`GPS Error: ${err.message}`, 'error');
+    renderActiveTab();
+    return null;
+  }
+}
+
+function formatGeoBadgeHtml(attRecord) {
+  if (!attRecord || (!attRecord.checkInGeo && !attRecord.checkOutGeo)) {
+    return `<span class="geo-status-pill" style="opacity:0.75;">⚪ Not Geo-Tagged</span>`;
+  }
+  const distText = attRecord.distanceMeters !== null && attRecord.distanceMeters !== undefined
+    ? `${attRecord.distanceMeters}m`
+    : 'GPS';
+  if (attRecord.geoStatus === 'verified') {
+    return `<span class="geo-status-pill verified">🟢 Verified (${distText})</span>`;
+  }
+  if (attRecord.geoStatus === 'outside') {
+    return `<span class="geo-status-pill outside">🟠 Outside (${distText})</span>`;
+  }
+  return `<span class="geo-status-pill">📍 GPS Logged</span>`;
+}
+
 function renderDailyHazira(container) {
   const currentDate = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
   const targetSiteId = state.selectedProjectId;
+  const isDirector = state.auth.role === 'director';
+  const isBn = state.lang === 'bn';
 
-  // Filter attendance for the selected date
+  // Filter attendance for selected date (and optional site filter)
   let dayAttendance = (state.attendance || []).filter(a => a.date === currentDate);
   if (targetSiteId !== 'all') {
     dayAttendance = dayAttendance.filter(a => a.projectId === targetSiteId);
   }
 
-  // Active employees for this project (or all)
-  let activeWorkers = state.employees;
+  // Include ALL active employees (Daily Wage + Monthly Salaried Engineers/Supervisors)
+  let activeWorkers = (state.employees || []).filter(e => !e.status || e.status === 'Active');
   if (targetSiteId !== 'all') {
-    activeWorkers = activeWorkers.filter(e => e.projectId === targetSiteId);
+    activeWorkers = activeWorkers.filter(e => (e.assignedProjectId || e.siteId || e.projectId) === targetSiteId);
   }
 
-  // Merge attendance status with worker list
-  const workerRows = activeWorkers.map(w => {
+  // Merge attendance status & geo telemetry for every employee
+  let workerRows = activeWorkers.map(w => {
     const att = dayAttendance.find(a => a.employeeId === w.id);
+    const site = getSiteProjectForEmployee(w);
+    const rate = getEmployeeDailyRate(w);
     return {
       worker: w,
+      site,
+      att,
       status: att ? att.status : 'present',
       factor: att ? att.factor : 1.0,
       overtime: att ? (att.overtimeHours || 0) : 0,
-      earned: att ? att.earned : Math.round(Number(w.dailyWage) || 650),
-      remarks: att ? att.remarks : ''
+      rate,
+      earned: att ? (att.earned ?? Math.round(rate * (att.factor ?? 1))) : Math.round(rate),
+      remarks: att ? (att.remarks || '') : '',
+      geoStatus: att ? (att.geoStatus || 'untracked') : 'untracked'
     };
   });
 
+  // Compute full cohort KPIs before table sub-filters
+  const totalEmployees = workerRows.length;
   const presentCount = workerRows.filter(r => r.status === 'present').length;
   const halfCount = workerRows.filter(r => r.status === 'half').length;
   const absentCount = workerRows.filter(r => r.status === 'absent').length;
+  const geoVerifiedCount = workerRows.filter(r => r.geoStatus === 'verified').length;
+  const geoOutsideCount = workerRows.filter(r => r.geoStatus === 'outside').length;
   const totalWageToday = workerRows.reduce((acc, r) => acc + (r.earned || 0), 0);
 
+  // Apply table UI filters (wageType, geoStatus, search)
+  let displayedRows = [...workerRows];
+  if (state.haziraWageFilter !== 'all') {
+    displayedRows = displayedRows.filter(r => (r.worker.wageType || 'Daily Wage') === state.haziraWageFilter);
+  }
+  if (state.haziraGeoFilter !== 'all') {
+    displayedRows = displayedRows.filter(r => r.geoStatus === state.haziraGeoFilter);
+  }
+  if (state.haziraSearchQuery) {
+    const q = state.haziraSearchQuery.toLowerCase();
+    displayedRows = displayedRows.filter(r =>
+      r.worker.name.toLowerCase().includes(q) ||
+      (r.worker.role || r.worker.trade || '').toLowerCase().includes(q) ||
+      (r.site?.name || '').toLowerCase().includes(q) ||
+      (r.site?.code || '').toLowerCase().includes(q)
+    );
+  }
+
+  // Evaluate live GPS against target/nearest construction site
+  const liveLoc = state.geoLocation;
+  const fenceChecks = (state.projects || [])
+    .filter(p => Number.isFinite(Number(p.geoLat)) && Number.isFinite(Number(p.geoLng)))
+    .map(p => {
+      const dist = liveLoc ? haversineMeters(liveLoc.lat, liveLoc.lng, p.geoLat, p.geoLng) : null;
+      const radius = Number(p.geoRadiusMeters) || 200;
+      const inside = dist !== null ? dist <= radius : false;
+      return { project: p, dist, radius, inside };
+    });
+  const activeSiteFence = targetSiteId !== 'all'
+    ? fenceChecks.find(f => f.project.id === targetSiteId)
+    : fenceChecks.find(f => f.inside) || [...fenceChecks].sort((a, b) => (a.dist ?? 999999) - (b.dist ?? 999999))[0];
+
+  let gpsStatusHtml = `<span class="geo-status-pill">🛰️ GPS Standby — Tap "Capture Site GPS" to lock coordinates</span>`;
+  if (state.geoCapturing) {
+    gpsStatusHtml = `<span class="geo-status-pill outside">📡 Acquiring High-Accuracy GPS Fix...</span>`;
+  } else if (state.geoError && !liveLoc) {
+    gpsStatusHtml = `<span class="geo-status-pill error">⚠️ GPS Unavailable: ${state.geoError}</span>`;
+  } else if (liveLoc) {
+    const fenceNote = activeSiteFence && activeSiteFence.dist !== null
+      ? (activeSiteFence.inside
+        ? `🟢 Inside ${activeSiteFence.project.code} Fence (${activeSiteFence.dist}m / ${activeSiteFence.radius}m)`
+        : `🟠 ${activeSiteFence.dist}m from ${activeSiteFence.project.code} (Fence: ${activeSiteFence.radius}m)`)
+      : '📍 Coordinates Locked';
+    const pillClass = activeSiteFence?.inside ? 'verified' : 'outside';
+    gpsStatusHtml = `
+      <span class="geo-status-pill ${pillClass}">${fenceNote}</span>
+      <span style="font-size:0.76rem;color:var(--text-muted);font-family:monospace;">
+        ${liveLoc.lat}, ${liveLoc.lng} (±${liveLoc.accuracy}m)
+      </span>
+      <a href="https://maps.google.com/?q=${liveLoc.lat},${liveLoc.lng}" target="_blank" class="btn btn-xs btn-outline">🗺️ Map ↗</a>
+    `;
+  }
+
   container.innerHTML = `
-    <div class="content-header-row" style="margin-bottom:1.25rem;">
+    <div class="content-header-row" style="margin-bottom:1rem;">
       <div>
         <h2 style="font-size:1.4rem;font-weight:800;color:var(--text-main);display:flex;align-items:center;gap:0.5rem;">
-          📋 Daily Labor Muster Roll (হাজিরা / Hazira)
+          ${isBn ? '📍 সকল কর্মচারীর জিও-ট্র্যাকিং হাজিরা খাতা (Hazira)' : '📍 Employee Geotracking Attendance & Muster Roll (হাজিরা)'}
         </h2>
         <p style="font-size:0.825rem;color:var(--text-muted);margin-top:2px;">
-          Track daily worker attendance (Present / Half Day / Absent), calculate daily wage liability, and prepare weekly Saturday settlements.
+          ${isBn
+            ? 'দৈনিক শ্রমিক ও বেতনভুক্ত ইঞ্জিনিয়ার/সুপারভাইজার সকলের GPS লোকেশন সহ উপস্থিতি, চেক-ইন ও চেক-আউট পরিচালনা করুন।'
+            : 'Verify GPS geofence Check-In & Check-Out for all employees (Salaried Engineers, Supervisors & Daily Wage Workers).'}
         </p>
       </div>
 
-      <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-        <input type="date" id="hazira-date-input" value="${currentDate}" class="form-control form-control-sm" style="width:150px;" onchange="changeHaziraDate(this.value)">
+      <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+        <input type="date" id="hazira-date-input" value="${currentDate}" class="form-control form-control-sm" style="width:148px;" onchange="changeHaziraDate(this.value)">
         <button class="btn btn-sm" onclick="setHaziraToday()">📅 Today</button>
+        <button class="btn btn-sm btn-outline" onclick="exportCSV('attendance')">📥 Geo Attendance CSV</button>
         <button class="btn btn-sm btn-outline" onclick="markAllHaziraPresent()">⚡ Mark All Present</button>
         <button class="btn btn-primary btn-sm" onclick="saveHaziraMusterRoll()">💾 Save Muster Roll</button>
       </div>
     </div>
 
-    <!-- Attendance Stats Row -->
-    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:0.75rem;margin-bottom:1.25rem;">
-      <div class="stat-card">
-        <div class="stat-title">Workers On Roll</div>
-        <div class="stat-value">${workerRows.length}</div>
-        <div class="stat-sub">Active Trade Workforce</div>
+    <!-- Live GPS Telemetry & Geofence Bar -->
+    <div class="geo-toolbar-banner">
+      <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+        <button class="btn btn-sm btn-secondary" id="btn-capture-hazira-gps" onclick="captureHaziraGPS()">
+          ${liveLoc ? '🔄 Refresh Site GPS' : '📍 Capture Site GPS'}
+        </button>
+        ${gpsStatusHtml}
       </div>
-      <div class="stat-card">
-        <div class="stat-title">Present (P)</div>
-        <div class="stat-value" style="color:var(--success);">${presentCount}</div>
-        <div class="stat-sub">Full Day Attendance</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Half Day (HD)</div>
-        <div class="stat-value" style="color:var(--primary);">${halfCount}</div>
-        <div class="stat-sub">0.5 Day Attendance</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Absent (A)</div>
-        <div class="stat-value" style="color:var(--danger);">${absentCount}</div>
-        <div class="stat-sub">No Payout Today</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-title">Today's Wage Liability</div>
-        <div class="stat-value" style="color:var(--primary);">₹ ${totalWageToday.toLocaleString('en-IN')}</div>
-        <div class="stat-sub">${new Date(currentDate).toLocaleDateString('en-IN', {weekday:'short', month:'short', day:'numeric'})}</div>
+      <div style="font-size:0.75rem;color:var(--text-muted);">
+        One-tap <strong>Geo In</strong> / <strong>Geo Out</strong> logs IST timestamp, WGS84 coordinates &amp; site distance automatically.
       </div>
     </div>
 
-    <!-- Interactive Hazira Table -->
+    <!-- Site Geofence Radar Chips -->
+    ${fenceChecks.length > 0 ? `
+      <div class="geo-radar-grid">
+        ${fenceChecks.map(fc => `
+          <div class="geo-radar-chip ${fc.inside ? 'inside' : ''}">
+            <span>${fc.inside ? '🟢' : '📍'}</span>
+            <strong>${fc.project.code}</strong>
+            <span>Fence: ${fc.radius}m</span>
+            ${fc.dist !== null ? `<span style="font-weight:700;color:${fc.inside ? 'var(--success)' : 'var(--warning)'};">(${fc.dist}m away)</span>` : `<span style="opacity:0.7;">(${Number(fc.project.geoLat).toFixed(4)}, ${Number(fc.project.geoLng).toFixed(4)})</span>`}
+          </div>
+        `).join('')}
+      </div>
+    ` : ''}
+
+    <!-- Attendance & Geo KPI Stats Row -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:0.75rem;margin-bottom:1.15rem;">
+      <div class="stat-card">
+        <div class="stat-title">All Employees On Roll</div>
+        <div class="stat-value">${totalEmployees}</div>
+        <div class="stat-sub">Salaried + Daily Workforce</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">Present (P) / Half (HD)</div>
+        <div class="stat-value" style="color:var(--success);">${presentCount} <span style="font-size:0.9rem;color:var(--primary);">/ ${halfCount}</span></div>
+        <div class="stat-sub">${absentCount} Absent Today</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">GPS Verified In Fence</div>
+        <div class="stat-value" style="color:var(--success);">${geoVerifiedCount}</div>
+        <div class="stat-sub">${geoOutsideCount} Outside Geofence</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-title">${isDirector ? "Today's Wage Liability" : 'Payroll Privacy'}</div>
+        <div class="stat-value" style="color:var(--primary);">${isDirector ? `₹ ${totalWageToday.toLocaleString('en-IN')}` : '🔒 Protected'}</div>
+        <div class="stat-sub">${new Date(currentDate).toLocaleDateString('en-IN', { weekday: 'short', month: 'short', day: 'numeric' })}</div>
+      </div>
+    </div>
+
+    <!-- Filter & Search Controls -->
+    <div class="geo-filter-bar">
+      <div class="geo-filter-pills">
+        <button class="btn btn-xs ${state.haziraWageFilter === 'all' ? 'btn-primary' : 'btn-outline'}" onclick="setHaziraFilter('wage', 'all')">All Staff (${totalEmployees})</button>
+        <button class="btn btn-xs ${state.haziraWageFilter === 'Daily Wage' ? 'btn-primary' : 'btn-outline'}" onclick="setHaziraFilter('wage', 'Daily Wage')">👷 Daily Wage</button>
+        <button class="btn btn-xs ${state.haziraWageFilter === 'Monthly Salary' ? 'btn-primary' : 'btn-outline'}" onclick="setHaziraFilter('wage', 'Monthly Salary')">👔 Salaried Staff</button>
+        <span style="width:1px;background:var(--border);margin:0 0.2rem;"></span>
+        <button class="btn btn-xs ${state.haziraGeoFilter === 'all' ? 'btn-secondary' : 'btn-outline'}" onclick="setHaziraFilter('geo', 'all')">All GPS</button>
+        <button class="btn btn-xs ${state.haziraGeoFilter === 'verified' ? 'btn-secondary' : 'btn-outline'}" onclick="setHaziraFilter('geo', 'verified')">🟢 Verified</button>
+        <button class="btn btn-xs ${state.haziraGeoFilter === 'outside' ? 'btn-secondary' : 'btn-outline'}" onclick="setHaziraFilter('geo', 'outside')">🟠 Outside</button>
+        <button class="btn btn-xs ${state.haziraGeoFilter === 'untracked' ? 'btn-secondary' : 'btn-outline'}" onclick="setHaziraFilter('geo', 'untracked')">⚪ Pending GPS</button>
+      </div>
+      <input type="text" class="form-control form-control-sm" style="max-width:240px;" placeholder="🔍 Search employee, role, site..." value="${state.haziraSearchQuery || ''}" oninput="setHaziraSearch(this.value)">
+    </div>
+
+    <!-- Interactive Geo-Hazira Table -->
     <div class="content-card">
-      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-        <h3 class="card-title">Daily Attendance Sheet — ${new Date(currentDate).toLocaleDateString('en-IN', {weekday:'long', year:'numeric', month:'long', day:'numeric'})}</h3>
-        <span class="badge badge-info">${workerRows.length} Workers</span>
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+        <h3 class="card-title">Daily Geo-Attendance Sheet — ${new Date(currentDate).toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</h3>
+        <span class="badge badge-info">${displayedRows.length} Shown</span>
       </div>
 
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Worker / Mistry</th>
-              <th>Trade / Role</th>
+              <th>Employee</th>
+              <th>Role &amp; Type</th>
               <th>Assigned Site</th>
-              <th>Daily Wage Rate</th>
-              <th style="text-align:center;">Today's Attendance Status</th>
-              <th>Overtime (Hrs)</th>
-              <th style="text-align:right;">Today's Wage</th>
-              <th>Remarks / Work Done</th>
+              <th>${isDirector ? 'Per-Day Rate' : 'Wage'}</th>
+              <th style="text-align:center;">Attendance Status</th>
+              <th>Geotracking Check-In / Out</th>
+              <th>OT (Hrs)</th>
+              <th style="text-align:right;">${isDirector ? 'Earned' : 'Payroll'}</th>
+              <th>Remarks</th>
             </tr>
           </thead>
           <tbody>
-            ${workerRows.map(r => `
-              <tr id="hazira-row-${r.worker.id}">
-                <td>
-                  <div style="display:flex;align-items:center;gap:0.5rem;">
-                    <div style="width:32px;height:32px;border-radius:50%;background:var(--bg-subtle);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.75rem;color:var(--primary);">
-                      ${r.worker.name.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <strong style="color:var(--text-main);font-size:0.875rem;">${r.worker.name}</strong>
-                      <div style="font-size:0.7rem;color:var(--text-muted);">${r.worker.phone || 'No Phone'}</div>
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  <span class="badge" style="background:var(--bg-subtle);color:var(--text-main);border:1px solid var(--border);font-size:0.725rem;">
-                    ${r.worker.trade || 'Helper'}
-                  </span>
-                </td>
-                <td style="font-size:0.8rem;color:var(--text-muted);">
-                  ${(state.projects.find(p => p.id === r.worker.projectId)?.name || 'Central Depot').slice(0, 20)}...
-                </td>
-                <td style="font-size:0.85rem;font-weight:700;color:var(--text-main);">
-                  ₹ ${Number(r.worker.dailyWage || 650).toLocaleString('en-IN')}
-                </td>
-                <td style="text-align:center;">
-                  <div class="hazira-status-btn-group">
-                    <button class="hazira-btn ${r.status === 'present' ? 'active-present' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'present')">
-                      🟢 Present
-                    </button>
-                    <button class="hazira-btn ${r.status === 'half' ? 'active-half' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'half')">
-                      🟡 Half
-                    </button>
-                    <button class="hazira-btn ${r.status === 'absent' ? 'active-absent' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'absent')">
-                      🔴 Absent
-                    </button>
-                  </div>
-                </td>
-                <td>
-                  <input type="number" id="hazira-ot-${r.worker.id}" class="form-control form-control-sm" style="width:70px;" value="${r.overtime}" min="0" max="8" oninput="recomputeWorkerWage('${r.worker.id}')">
-                </td>
-                <td style="text-align:right;">
-                  <strong id="hazira-earned-${r.worker.id}" style="font-size:0.9rem;color:var(--primary);">
-                    ₹ ${r.earned.toLocaleString('en-IN')}
-                  </strong>
-                </td>
-                <td>
-                  <input type="text" id="hazira-rem-${r.worker.id}" class="form-control form-control-sm" placeholder="Work done..." value="${r.remarks || ''}">
+            ${displayedRows.length === 0 ? `
+              <tr>
+                <td colspan="9" style="text-align:center;padding:2rem;color:var(--text-muted);">
+                  No employees match the selected site or GPS filters.
                 </td>
               </tr>
-            `).join('')}
+            ` : displayedRows.map(r => {
+              const roleLabel = r.worker.role || r.worker.trade || 'Worker';
+              const isSalaried = r.worker.wageType === 'Monthly Salary';
+              const siteText = r.site ? `${r.site.code} • ${r.site.name}` : 'Central Depot';
+              const att = r.att;
+              return `
+                <tr id="hazira-row-${r.worker.id}">
+                  <td>
+                    <div style="display:flex;align-items:center;gap:0.5rem;">
+                      <div style="width:32px;height:32px;border-radius:50%;background:var(--bg-subtle);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.75rem;color:var(--primary);flex-shrink:0;">
+                        ${r.worker.name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <strong style="color:var(--text-main);font-size:0.875rem;">${r.worker.name}</strong>
+                        <div style="font-size:0.7rem;color:var(--text-muted);">${r.worker.phone || 'No Phone'}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <div style="display:flex;flex-direction:column;gap:0.2rem;align-items:flex-start;">
+                      <span class="badge" style="background:var(--bg-subtle);color:var(--text-main);border:1px solid var(--border);font-size:0.72rem;">
+                        ${roleLabel}
+                      </span>
+                      <span style="font-size:0.68rem;color:${isSalaried ? 'var(--info)' : 'var(--text-muted)'};font-weight:600;">
+                        ${isSalaried ? '👔 Monthly Staff' : '👷 Daily Wage'}
+                      </span>
+                    </div>
+                  </td>
+                  <td style="font-size:0.78rem;color:var(--text-muted);max-width:170px;">
+                    ${siteText}
+                  </td>
+                  <td style="font-size:0.85rem;font-weight:700;color:var(--text-main);">
+                    ${isDirector ? `₹ ${r.rate.toLocaleString('en-IN')}<span style="font-size:0.68rem;color:var(--text-muted);">/d</span>` : '🔒'}
+                  </td>
+                  <td style="text-align:center;">
+                    <div class="hazira-status-btn-group">
+                      <button type="button" class="hazira-btn ${r.status === 'present' ? 'active-present' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'present')">
+                        🟢 Present
+                      </button>
+                      <button type="button" class="hazira-btn ${r.status === 'half' ? 'active-half' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'half')">
+                        🟡 Half
+                      </button>
+                      <button type="button" class="hazira-btn ${r.status === 'absent' ? 'active-absent' : ''}" onclick="setWorkerHazira('${r.worker.id}', 'absent')">
+                        🔴 Absent
+                      </button>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="geo-cell-box">
+                      <div class="geo-action-row">
+                        ${formatGeoBadgeHtml(att)}
+                        ${(att?.checkInGeo || att?.checkOutGeo) ? `
+                          <button type="button" class="btn btn-xs btn-outline" onclick="openGeoAttendanceModal('${r.worker.id}')" title="View GPS Trail & Map">🔍</button>
+                        ` : ''}
+                      </div>
+                      ${(att?.checkInTime || att?.checkOutTime) ? `
+                        <div class="geo-time-meta">
+                          ${att.checkInTime ? `<span>In: <strong>${att.checkInTime}</strong></span>` : ''}
+                          ${att.checkOutTime ? `<span>• Out: <strong>${att.checkOutTime}</strong></span>` : ''}
+                        </div>
+                      ` : ''}
+                      <div class="geo-action-row">
+                        <button type="button" class="btn btn-xs btn-secondary" onclick="geoCheckInEmployee('${r.worker.id}', 'checkin')">
+                          📍 Geo In
+                        </button>
+                        <button type="button" class="btn btn-xs btn-outline" onclick="geoCheckInEmployee('${r.worker.id}', 'checkout')">
+                          🏁 Geo Out
+                        </button>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <input type="number" id="hazira-ot-${r.worker.id}" class="form-control form-control-sm" style="width:65px;" value="${r.overtime}" min="0" max="8" oninput="recomputeWorkerWage('${r.worker.id}')">
+                  </td>
+                  <td style="text-align:right;">
+                    <strong id="hazira-earned-${r.worker.id}" style="font-size:0.9rem;color:var(--primary);">
+                      ${isDirector ? `₹ ${r.earned.toLocaleString('en-IN')}` : '🔒'}
+                    </strong>
+                  </td>
+                  <td>
+                    <input type="text" id="hazira-rem-${r.worker.id}" class="form-control form-control-sm" style="min-width:120px;" placeholder="Work done..." value="${r.remarks || ''}">
+                  </td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
     </div>
   `;
+}
+
+function setHaziraFilter(kind, value) {
+  if (kind === 'wage') state.haziraWageFilter = value;
+  if (kind === 'geo') state.haziraGeoFilter = value;
+  renderActiveTab();
+}
+
+function setHaziraSearch(query) {
+  state.haziraSearchQuery = query;
+  renderActiveTab();
 }
 
 function changeHaziraDate(date) {
@@ -4794,7 +5087,7 @@ function setWorkerHazira(empId, status) {
 
 function recomputeWorkerWage(empId) {
   const row = document.getElementById(`hazira-row-${empId}`);
-  if (!row) return;
+  if (!row || state.auth.role !== 'director') return;
 
   const emp = state.employees.find(e => e.id === empId);
   if (!emp) return;
@@ -4805,7 +5098,7 @@ function recomputeWorkerWage(empId) {
   const factor = isPresent ? 1.0 : (isHalf ? 0.5 : 0.0);
   const otInput = document.getElementById(`hazira-ot-${empId}`);
   const ot = parseFloat(otInput?.value) || 0;
-  const rate = Number(emp.dailyWage) || 650;
+  const rate = getEmployeeDailyRate(emp);
   const otRate = (rate / 8) * 1.5;
 
   const earned = Math.round((rate * factor) + (ot * otRate));
@@ -4815,7 +5108,129 @@ function recomputeWorkerWage(empId) {
 
 function markAllHaziraPresent() {
   state.employees.forEach(e => setWorkerHazira(e.id, 'present'));
-  showToast('Marked all active workers as Present for today', 'info');
+  showToast('Marked all visible employees as Present for today', 'info');
+}
+
+async function geoCheckInEmployee(empId, action = 'checkin') {
+  const emp = state.employees.find(e => e.id === empId);
+  if (!emp) return;
+
+  let loc = state.geoLocation;
+  // Refresh if no GPS captured yet or older than 2 minutes
+  const stale = !loc || !loc.capturedAt || (Date.now() - new Date(loc.capturedAt).getTime() > 120000);
+  if (stale) {
+    try {
+      loc = await requestLiveDeviceGPS();
+    } catch (err) {
+      showToast(`Cannot Geo ${action === 'checkout' ? 'Check-Out' : 'Check-In'}: ${err.message}`, 'error');
+      return;
+    }
+  }
+
+  const row = document.getElementById(`hazira-row-${empId}`);
+  let status = 'present';
+  if (row) {
+    const isPresent = row.querySelector('.hazira-btn:nth-child(1)')?.classList.contains('active-present');
+    const isHalf = row.querySelector('.hazira-btn:nth-child(2)')?.classList.contains('active-half');
+    status = isPresent ? 'present' : (isHalf ? 'half' : 'present');
+  }
+  const ot = parseFloat(document.getElementById(`hazira-ot-${empId}`)?.value) || 0;
+  const remarks = document.getElementById(`hazira-rem-${empId}`)?.value.trim() || '';
+  const date = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
+
+  try {
+    const res = await apiFetch('/api/attendance/geo-checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId: empId,
+        projectId: emp.assignedProjectId || emp.siteId || emp.projectId,
+        date,
+        action,
+        lat: loc.lat,
+        lng: loc.lng,
+        accuracy: loc.accuracy,
+        status,
+        overtimeHours: ot,
+        remarks
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed geo check-in');
+
+    // Sync local attendance array immediately
+    state.attendance = (state.attendance || []).filter(a => !(a.date === date && a.employeeId === empId));
+    state.attendance.push(data.record);
+    renderDynamicNavBar();
+    renderActiveTab();
+    showToast(data.message, data.geo?.geoStatus === 'outside' ? 'info' : 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openGeoAttendanceModal(empId) {
+  const date = state.selectedHaziraDate || new Date().toISOString().slice(0, 10);
+  const att = (state.attendance || []).find(a => a.date === date && a.employeeId === empId);
+  const emp = state.employees.find(e => e.id === empId);
+  const bodyEl = document.getElementById('geo-attendance-modal-body');
+  if (!att || !emp || !bodyEl) return;
+
+  const site = state.projects.find(p => p.id === (att.projectId || emp.assignedProjectId));
+  const inGeo = att.checkInGeo;
+  const outGeo = att.checkOutGeo;
+
+  bodyEl.innerHTML = `
+    <div style="margin-bottom:1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+        <div>
+          <h3 style="font-size:1.1rem;font-weight:800;color:var(--text-main);">${emp.name}</h3>
+          <div style="font-size:0.8rem;color:var(--text-muted);">${emp.role || emp.trade || 'Worker'} • ${site ? `${site.name} (${site.code})` : 'Central Depot'}</div>
+        </div>
+        ${formatGeoBadgeHtml(att)}
+      </div>
+    </div>
+
+    ${site && Number.isFinite(Number(site.geoLat)) ? `
+      <div style="background:var(--bg-subtle);padding:0.75rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:0.85rem;font-size:0.8rem;">
+        <div style="font-weight:700;color:var(--text-main);margin-bottom:0.25rem;">🎯 Configured Site Geofence Center</div>
+        <div style="color:var(--text-muted);">
+          Center: <strong style="font-family:monospace;">${site.geoLat}, ${site.geoLng}</strong> • Allowed Radius: <strong>${site.geoRadiusMeters || 200}m</strong>
+        </div>
+      </div>
+    ` : ''}
+
+    <div style="display:grid;gap:0.75rem;">
+      <div style="background:var(--bg-subtle);padding:0.85rem;border-radius:var(--radius-sm);border:1px solid var(--border);">
+        <div style="font-weight:700;color:var(--success);font-size:0.82rem;margin-bottom:0.35rem;">📍 Check-In GPS Telemetry</div>
+        ${inGeo ? `
+          <div style="font-size:0.8rem;color:var(--text-main);line-height:1.55;">
+            <div>Time (IST): <strong>${att.checkInTime || '-'}</strong></div>
+            <div>Coordinates: <strong style="font-family:monospace;">${inGeo.lat}, ${inGeo.lng}</strong> ${inGeo.accuracy ? `(±${inGeo.accuracy}m)` : ''}</div>
+            <div>Distance from Site: <strong>${inGeo.distanceMeters !== null ? `${inGeo.distanceMeters} meters` : 'No site geofence set'}</strong></div>
+            <div style="margin-top:0.4rem;">
+              <a href="https://maps.google.com/?q=${inGeo.lat},${inGeo.lng}" target="_blank" class="btn btn-xs btn-primary">🗺️ Open Check-In Pin on Google Maps ↗</a>
+            </div>
+          </div>
+        ` : `<div style="font-size:0.8rem;color:var(--text-muted);">No GPS Check-In recorded for ${date}.</div>`}
+      </div>
+
+      <div style="background:var(--bg-subtle);padding:0.85rem;border-radius:var(--radius-sm);border:1px solid var(--border);">
+        <div style="font-weight:700;color:var(--primary);font-size:0.82rem;margin-bottom:0.35rem;">🏁 Check-Out GPS Telemetry</div>
+        ${outGeo ? `
+          <div style="font-size:0.8rem;color:var(--text-main);line-height:1.55;">
+            <div>Time (IST): <strong>${att.checkOutTime || '-'}</strong></div>
+            <div>Coordinates: <strong style="font-family:monospace;">${outGeo.lat}, ${outGeo.lng}</strong> ${outGeo.accuracy ? `(±${outGeo.accuracy}m)` : ''}</div>
+            <div>Distance from Site: <strong>${outGeo.distanceMeters !== null ? `${outGeo.distanceMeters} meters` : 'No site geofence set'}</strong></div>
+            <div style="margin-top:0.4rem;">
+              <a href="https://maps.google.com/?q=${outGeo.lat},${outGeo.lng}" target="_blank" class="btn btn-xs btn-outline">🗺️ Open Check-Out Pin on Google Maps ↗</a>
+            </div>
+          </div>
+        ` : `<div style="font-size:0.8rem;color:var(--text-muted);">Not checked out yet.</div>`}
+      </div>
+    </div>
+  `;
+  openModal('modal-geo-attendance');
 }
 
 async function saveHaziraMusterRoll() {
@@ -4835,23 +5250,32 @@ async function saveHaziraMusterRoll() {
 
     records.push({
       employeeId: emp.id,
-      projectId: emp.projectId,
+      projectId: emp.assignedProjectId || emp.siteId || emp.projectId,
       status,
       overtimeHours: ot,
       remarks: rem
     });
   });
 
+  if (records.length === 0) {
+    showToast('No visible employee rows to save', 'info');
+    return;
+  }
+
   try {
     const res = await apiFetch('/api/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ date, records })
+      body: JSON.stringify({
+        date,
+        records,
+        deviceLocation: state.geoLocation || null
+      })
     });
     if (!res.ok) throw new Error('Failed to save muster roll');
     const data = await res.json();
     showToast(data.message || 'Muster roll saved successfully!', 'success');
-    loadData();
+    await loadData();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -5570,7 +5994,7 @@ const i18n = {
     boqStatement: '📑 BOQ Statement',
     workersPayroll: '👥 Workers & Payroll',
     civilEstimator: '📐 Civil Estimator',
-    dailyHazira: '📋 Daily Hazira',
+    dailyHazira: '📍 Geo-Attendance',
     flatBooking: '🏢 Flat Booking & Sales',
     supplierKhata: '🚚 Supplier Khata',
     siteProgress: '📸 Site Progress',
@@ -5598,7 +6022,7 @@ const i18n = {
     boqStatement: '📑 কাজের প্রাক্কলন (BOQ)',
     workersPayroll: '👥 শ্রমিক ও মজুরি খাতা',
     civilEstimator: '📐 কংক্রিট ও নির্মাণ হিসাব',
-    dailyHazira: '📋 দৈনিক হাজিরা খাতা',
+    dailyHazira: '📍 দৈনিক হাজিরা ও জিও',
     flatBooking: '🏢 ফ্ল্যাট বুকিং ও কিস্তি',
     supplierKhata: '🚚 মহাজন বকেয়া খাতা',
     siteProgress: '📸 সাইটের কাজের ছবি',

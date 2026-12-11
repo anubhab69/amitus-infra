@@ -24,10 +24,10 @@
       "mode": "hybrid",
       "username": "amitus",
       "phone": "09863177877",
-      "password": "scrypt:1a6cec58df43b543edb003a1fea843e3:516f47f4a0f9d97d62f0aec0f96d7073313c6cfaecebaac845719c4f00111ad161e7ec028788f949ce62c16df775d2397f17f40d3d5077c8ff6a27a13426d0fd",
-      "pin": "scrypt:9b2d8c2a9bbcd8fb493fe965ff7032a6:7290a5270d04cb500e45e7fa80a9e99e1e40685b30b031fdc9ce8a6952a886b440dbb0f6e42aff97e1ed1035965f4445a8b27ed63e0bb22e1df6e63618cb8d54",
+      "password": "scrypt:6cc07a57df62609df113271f8e12caf4:1b9af2a240c212d99e46141c702c82a7c116a1e654f69a3c2b1354622e6ac0beab63daf8a0c2d4374b6bfe50650928cefe0f64d2220c4ae2117baea60d290152",
+      "pin": "scrypt:2ae9ecca7ed449e1429d10f1d64a092f:5a2dee6c0f108b031ca7b8310b1ed96ddccd46d0425240212d7754784fe28b8ea2e8b6274ee9702fbcdac368c8c5f29cbafa409fc41ed1c63baadb96b5b4f07d",
       "directorName": "Santanu Bhaumik",
-      "supervisorPin": "scrypt:be4afc79aa875a277d48294a02b20ed6:ef684af7dbf4755c09fe974bf86e248e666160007aeb06ac7edddcb1fc2303dca94cea1335e4088eef96be7a5693e8eaa6025a3e5733e735324f9788c74c232c"
+      "supervisorPin": "scrypt:1d758f4a2fd931bbc724117e7f55c66d:0cfd404ba9b31ff5df84e9d960a39f22fe2f8f9effc2bbf0eea7ac7a0a429534f5f7095e1cfb64045ef25917b4d029ccfa89d8bc25680eb148c356072ff3823f"
     }
   },
   "projects": [
@@ -50,6 +50,9 @@
       "targetCompletion": "2027-12-31",
       "budget": 18500000,
       "color": "#2563eb",
+      "geoLat": 23.8298247,
+      "geoLng": 91.2917605,
+      "geoRadiusMeters": 200,
       "notes": "Flagship G+4 storey residential apartment featuring 12 modern 2BHK and 3BHK flats with contemporary elevation."
     },
     {
@@ -71,6 +74,9 @@
       "targetCompletion": "2027-06-30",
       "budget": 12000000,
       "color": "#059669",
+      "geoLat": 23.8352,
+      "geoLng": 91.2965,
+      "geoRadiusMeters": 250,
       "notes": "Modern residential apartments and bespoke turnkey villas with geometric minimalist facades."
     },
     {
@@ -92,6 +98,9 @@
       "targetCompletion": "2027-03-31",
       "budget": 24000000,
       "color": "#7c3aed",
+      "geoLat": 23.8442,
+      "geoLng": 91.2886,
+      "geoRadiusMeters": 200,
       "notes": "RERA-approved premium residential complex (PRTR08210186) in Abhoynagar. Premium finishing phase."
     },
     {
@@ -113,6 +122,9 @@
       "targetCompletion": "2030-12-31",
       "budget": 8000000,
       "color": "#ea580c",
+      "geoLat": 23.8215,
+      "geoLng": 91.301,
+      "geoRadiusMeters": 250,
       "notes": "Central staging yard for bulk cement, TMT rebars, river sand, and heavy machinery."
     }
   ],

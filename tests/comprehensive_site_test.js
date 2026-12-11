@@ -209,9 +209,81 @@ async function runTestSuite() {
     assert(blockedAttempt.data.error.includes('Too many failed attempts'), 'Rate limit lock message received');
 
     // ----------------------------------------------------
-    // TEST 9: Session Logout & Invalidation
+    // TEST 9: Geotracking Attendance & Geofence Verification
     // ----------------------------------------------------
-    console.log('\n9. Testing Session Invalidation (Logout)...');
+    console.log('\n9. Testing Geotracking Attendance & Geofence Verification...');
+    const unauthGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: 'emp_1', lat: 23.8298, lng: 91.2918 });
+    assert(unauthGeo.statusCode === 401, 'Unauthenticated POST /api/attendance/geo-checkin blocked with 401');
+
+    const invalidGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: 'emp_1', action: 'checkin' }, { Authorization: `Bearer ${dirToken}` });
+    assert(invalidGeo.statusCode === 400, 'Geo check-in without GPS coordinates rejected with 400');
+
+    // Inside AG4-SHIB geofence (23.8298247, 91.2917605, radius 200m) for Salaried Supervisor emp_1
+    const geoInRes = await makeRequest('POST', '/api/attendance/geo-checkin', {
+      employeeId: 'emp_1',
+      projectId: 'proj_horizon',
+      date: '2099-01-15',
+      action: 'checkin',
+      lat: 23.8299,
+      lng: 91.2918,
+      accuracy: 12
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(geoInRes.statusCode === 200, 'Geo check-in inside site geofence succeeds (HTTP 200)');
+    assert(geoInRes.data.geo.geoStatus === 'verified', 'Geofence verification marks employee inside radius as verified');
+    assert(geoInRes.data.geo.distanceMeters <= 200, 'Distance inside AG4-SHIB fence is <= 200m');
+    assert(geoInRes.data.record.earned === Math.round(42000 / 30), 'Salaried employee earned rate calculated accurately from monthly salary');
+
+    // Outside geofence check-in via Supervisor role (also tests Supervisor access + outside warning + redaction)
+    const geoOutSup = await makeRequest('POST', '/api/attendance/geo-checkin', {
+      employeeId: 'emp_2',
+      projectId: 'proj_horizon',
+      date: '2099-01-15',
+      action: 'checkin',
+      lat: 23.8500,
+      lng: 91.3200,
+      accuracy: 18
+    }, { Authorization: `Bearer ${supToken}` });
+    assert(geoOutSup.statusCode === 200, 'Supervisor can log geo check-in for site workers (HTTP 200)');
+    assert(geoOutSup.data.geo.geoStatus === 'outside', 'Check-in far from site is flagged as outside geofence');
+    assert(geoOutSup.data.record.earned === undefined && geoOutSup.data.record.wageRate === undefined, 'Supervisor geo-checkin response redacts wageRate & earned');
+
+    // Geo Check-Out test
+    const geoOutClock = await makeRequest('POST', '/api/attendance/geo-checkin', {
+      employeeId: 'emp_1',
+      projectId: 'proj_horizon',
+      date: '2099-01-15',
+      action: 'checkout',
+      lat: 23.82985,
+      lng: 91.29178,
+      accuracy: 10
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(geoOutClock.statusCode === 200 && Boolean(geoOutClock.data.record.checkOutTime), 'Geo check-out records checkOutTime & checkOutGeo cleanly');
+
+    // Supervisor GET /api/attendance & /api/export/csv?type=attendance
+    const supAttGet = await makeRequest('GET', '/api/attendance?date=2099-01-15', null, { Authorization: `Bearer ${supToken}` });
+    assert(supAttGet.statusCode === 200 && supAttGet.data.attendance.length === 2, 'GET /api/attendance returns geo records for date');
+    assert(supAttGet.data.attendance.every(a => a.earned === undefined && a.wageRate === undefined), 'Supervisor GET /api/attendance strictly redacts wage amounts');
+
+    const attCsvDir = await makeRequest('GET', '/api/export/csv?type=attendance&date=2099-01-15', null, { Authorization: `Bearer ${dirToken}` });
+    assert(attCsvDir.statusCode === 200 && attCsvDir.text.includes('Check-In Lat') && attCsvDir.text.includes('Geofence Verification'), 'Director geo-attendance CSV export succeeds with GPS headers');
+
+    const attCsvSup = await makeRequest('GET', '/api/export/csv?type=attendance&date=2099-01-15', null, { Authorization: `Bearer ${supToken}` });
+    assert(attCsvSup.statusCode === 200 && !attCsvSup.text.includes('Daily Earned'), 'Supervisor geo-attendance CSV export omits salary/wage columns');
+
+    // Clean up temporary 2099-01-15 test attendance records cleanly
+    if (geoInRes.data?.record?.id) {
+      await makeRequest('DELETE', `/api/attendance/${geoInRes.data.record.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    }
+    if (supAttGet.data?.attendance) {
+      for (const rec of supAttGet.data.attendance) {
+        await makeRequest('DELETE', `/api/attendance/${rec.id}`, null, { Authorization: `Bearer ${dirToken}` });
+      }
+    }
+
+    // ----------------------------------------------------
+    // TEST 10: Session Logout & Invalidation
+    // ----------------------------------------------------
+    console.log('\n10. Testing Session Invalidation (Logout)...');
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 
