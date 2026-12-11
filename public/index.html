@@ -763,8 +763,8 @@
               <input type="text" id="emp-emergency-contact" class="form-control" placeholder="e.g. Brother (+91 98765 11223)">
             </div>
             <div class="form-group">
-              <label class="form-label">Personal Attendance PIN (Optional)</label>
-              <input type="password" id="emp-staff-pin" class="form-control" placeholder="Leave blank to use default Staff PIN">
+              <label class="form-label">Personal Attendance PIN (Optional, Min 6 digits)</label>
+              <input type="password" id="emp-staff-pin" class="form-control" minlength="6" placeholder="Leave blank for default PIN (min 6 non-sequential digits)">
             </div>
           </div>
 
@@ -1595,8 +1595,8 @@
 
           <div style="text-align:left;">
             <div class="form-group" style="margin-bottom:0.85rem;">
-              <label class="form-label" id="login-username-label">Owner Username / Role <span class="req">*</span></label>
-              <input type="text" id="login-username" class="form-control" required placeholder="e.g. amitus" value="amitus" style="font-weight:600;">
+              <label class="form-label" id="login-username-label">Owner Username / Mobile <span class="req">*</span></label>
+              <input type="text" id="login-username" class="form-control" required autocomplete="username" placeholder="Enter your username or mobile" style="font-weight:600;">
             </div>
 
             <div class="form-group" style="margin-bottom:0.85rem;">
@@ -1604,13 +1604,13 @@
                 <label class="form-label" id="login-password-label" style="margin-bottom:0;">PIN or Password <span class="req">*</span></label>
                 <span style="font-size:0.7rem;color:var(--primary);cursor:pointer;" onclick="toggleLoginPasswordVisibility()">👁️ Show</span>
               </div>
-              <input type="password" id="login-password" class="form-control" required placeholder="Enter your private PIN or password" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
+              <input type="password" id="login-password" class="form-control" required autocomplete="current-password" placeholder="Enter your private PIN or password" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
             </div>
 
             <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:1rem;">
-              <input type="checkbox" id="login-remember-me" checked style="width:16px;height:16px;cursor:pointer;">
+              <input type="checkbox" id="login-remember-me" style="width:16px;height:16px;cursor:pointer;">
               <label for="login-remember-me" style="font-size:0.775rem;color:var(--text-main);cursor:pointer;font-weight:600;">
-                Keep me signed in on this phone / browser
+                Keep me signed in on this trusted device (7 days)
               </label>
             </div>
           </div>
@@ -1633,7 +1633,7 @@
           </div>
 
           <div style="font-size:0.7rem;color:var(--text-muted);margin-top:0.85rem;">
-            🔒 Protected by Rate Limiting & Scrypt Credential Hashing
+            🔒 Protected by HttpOnly Cookies, Account Lockout &amp; Scrypt Hashing
           </div>
         </div>
       </form>
@@ -1653,15 +1653,34 @@
       </div>
       <form id="form-change-credentials" onsubmit="submitChangeCredentials(event)">
         <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-group">
+              <label class="form-label">Access Protection Mode</label>
+              <select id="cred-mode" class="form-control">
+                <option value="hybrid" selected>Hybrid Mode (Home Showcase public, Operations locked)</option>
+                <option value="full">Full Lockdown (Login required for everything)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Auto-Lock Idle Timeout</label>
+              <select id="cred-idle-timeout" class="form-control">
+                <option value="15">15 Minutes (High Security)</option>
+                <option value="30" selected>30 Minutes (Recommended)</option>
+                <option value="60">60 Minutes</option>
+                <option value="0">Off (Stay signed in)</option>
+              </select>
+            </div>
+          </div>
+
           <div class="form-group">
-            <label class="form-label">Access Protection Mode</label>
-            <select id="cred-mode" class="form-control">
-              <option value="hybrid" selected>Hybrid Mode (Home Showcase public for clients, Operations locked)</option>
-              <option value="full">Full Lockdown (Entire site locked, nobody sees anything without login)</option>
+            <label class="form-label">Owner Login Security Policy</label>
+            <select id="cred-owner-password-only" class="form-control">
+              <option value="false">Password + Quick PIN (Balanced)</option>
+              <option value="true">Strong Password Only / Google 2FA (Disables Owner Quick PIN — Most Secure)</option>
             </select>
           </div>
 
-          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.25rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
+          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.1rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
             <span>👑 Managing Director Credentials (Full Access)</span>
           </div>
 
@@ -1672,40 +1691,40 @@
 
           <div class="form-grid">
             <div class="form-group">
-              <label class="form-label">New Director Password</label>
-              <input type="password" id="cred-password" class="form-control" placeholder="Leave blank to keep current">
+              <label class="form-label">New Director Password (Min 8 chars)</label>
+              <input type="password" id="cred-password" class="form-control" minlength="8" placeholder="Leave blank to keep current">
             </div>
             <div class="form-group">
-              <label class="form-label">New Director Quick PIN</label>
-              <input type="password" id="cred-pin" class="form-control" placeholder="Leave blank to keep current">
+              <label class="form-label">New Director Quick PIN (Min 6 digits)</label>
+              <input type="password" id="cred-pin" class="form-control" minlength="6" placeholder="Leave blank to keep current">
             </div>
           </div>
 
-          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.25rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
+          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.1rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
             <span>👷 Site Supervisor / Munshi Credentials (Field Access)</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">New Supervisor Quick PIN</label>
-            <input type="password" id="cred-supervisor-pin" class="form-control" placeholder="Leave blank to keep current">
+            <label class="form-label">New Supervisor PIN (Min 6 non-sequential digits)</label>
+            <input type="password" id="cred-supervisor-pin" class="form-control" minlength="6" placeholder="Leave blank to keep current">
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
-              Give this PIN to site mistris/supervisors. They can manage stock transfers, daily hazira, and site photos. Flat sales and financial ledgers stay hidden from them.
+              Username is <code>supervisor</code>. Flat sales and financial ledgers stay hidden from supervisors.
             </div>
           </div>
 
-          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.25rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
+          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.1rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
             <span>🪪 Staff Self-Attendance Credentials (Own Attendance Only)</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Default Staff Attendance PIN</label>
-            <input type="password" id="cred-staff-pin" class="form-control" placeholder="Leave blank to keep current">
+            <label class="form-label">Default Staff Attendance PIN (Min 6 non-sequential digits)</label>
+            <input type="password" id="cred-staff-pin" class="form-control" minlength="6" placeholder="Leave blank to keep current">
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
-              Staff log in using their Registered Mobile Number (or Employee ID like <code>emp_1</code>) + this PIN (or their personal employee PIN). They can ONLY mark their own attendance.
+              Staff log in using their Registered Mobile Number + PIN (or unique personal PIN set in Workers &amp; Payroll).
             </div>
           </div>
 
-          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.25rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
+          <div style="font-weight:800;color:var(--primary);font-size:0.85rem;margin:1.1rem 0 0.5rem 0;border-bottom:1px solid var(--border);padding-bottom:0.25rem;display:flex;align-items:center;gap:0.4rem;">
             <span>🌐 Google Sign-In Setup (OAuth 2.0)</span>
           </div>
 
@@ -1719,6 +1738,23 @@
             <input type="text" id="cred-google-client-id" class="form-control" placeholder="e.g. xxxxx.apps.googleusercontent.com">
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
               Created in Google Cloud Console → Credentials → OAuth 2.0 with Authorized Origin: <code style="color:var(--primary);">https://amitus-infra.onrender.com</code>.
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top:1.1rem;padding:0.75rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--primary);">
+            <label class="form-label" style="color:var(--primary);font-weight:800;">🔒 Current Owner Password or PIN (Required to Save) <span class="req">*</span></label>
+            <input type="password" id="cred-current-password" class="form-control" required placeholder="Enter current Owner password or PIN to authorize">
+          </div>
+
+          <div style="margin-top:1.25rem;padding-top:0.85rem;border-top:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.6rem;">
+              <strong style="font-size:0.84rem;color:var(--text-main);">📱 Active Logged-In Devices</strong>
+              <button type="button" class="btn btn-xs btn-outline" style="color:var(--danger);border-color:var(--danger);" onclick="logoutAllOtherDevices()">
+                🚨 Logout All Other Devices
+              </button>
+            </div>
+            <div id="active-sessions-list" style="font-size:0.75rem;color:var(--text-muted);max-height:170px;overflow:auto;">
+              Loading active sessions...
             </div>
           </div>
         </div>

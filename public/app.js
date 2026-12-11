@@ -21,10 +21,9 @@ const state = {
   salaryPayments: [],
   auth: {
     isAuthenticated: false,
-    role: localStorage.getItem('amitus_auth_role') || sessionStorage.getItem('amitus_auth_role') || null,
-    token: localStorage.getItem('amitus_auth_token') || sessionStorage.getItem('amitus_auth_token') || null,
-    user: localStorage.getItem('amitus_auth_user') || sessionStorage.getItem('amitus_auth_user') || null,
-    employeeId: localStorage.getItem('amitus_auth_emp_id') || sessionStorage.getItem('amitus_auth_emp_id') || null,
+    role: null,
+    user: null,
+    employeeId: null,
     mode: 'hybrid'
   },
   lang: localStorage.getItem('amitus_lang') || 'en',
@@ -168,21 +167,26 @@ function showToast(message, type = 'success') {
   }, 3500);
 }
 
-// Unified Authenticated Fetch Helper
+// Purge legacy client-stored bearer tokens if present (sessions use HttpOnly cookies)
+try {
+  localStorage.removeItem('amitus_auth_token');
+  localStorage.removeItem('amitus_auth_user');
+  localStorage.removeItem('amitus_auth_role');
+  localStorage.removeItem('amitus_auth_emp_id');
+  sessionStorage.removeItem('amitus_auth_token');
+  sessionStorage.removeItem('amitus_auth_role');
+  sessionStorage.removeItem('amitus_auth_emp_id');
+} catch (_) {}
+
+// Unified Authenticated Fetch Helper (HttpOnly cookie sent automatically on same-origin)
 async function apiFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) };
-  if (state.auth && state.auth.token) {
-    headers['Authorization'] = 'Bearer ' + state.auth.token;
-  }
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { credentials: 'same-origin', ...options, headers });
   if (res.status === 401 && !url.includes('/api/auth/') && url !== '/api/data') {
     state.auth.isAuthenticated = false;
-    state.auth.token = null;
     state.auth.role = null;
-    localStorage.removeItem('amitus_auth_token');
-    localStorage.removeItem('amitus_auth_role');
-    sessionStorage.removeItem('amitus_auth_token');
-    sessionStorage.removeItem('amitus_auth_role');
+    state.auth.user = null;
+    state.auth.employeeId = null;
     updateAuthHeaderUi();
     openDirectorLoginModal();
   }
@@ -282,6 +286,9 @@ async function loadData() {
     updateHeaderSelectors();
     updatePayrollEmployeeDropdown();
     renderActiveTab();
+    if (state.auth.isAuthenticated && typeof resetIdleLockTimer === 'function') {
+      resetIdleLockTimer();
+    }
   } catch (err) {
     console.error('Error fetching data:', err);
     showToast('Could not load inventory data from server', 'error');
@@ -7402,6 +7409,7 @@ async function handleGoogleCredentialResponse(response) {
   try {
     const res = await fetch('/api/auth/google', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ credential: response.credential })
     });
@@ -7410,11 +7418,9 @@ async function handleGoogleCredentialResponse(response) {
 
     state.auth.isAuthenticated = true;
     state.auth.role = data.role || 'director';
-    state.auth.token = data.token;
     state.auth.user = data.user || 'Santanu Bhaumik (Director)';
-    localStorage.setItem('amitus_auth_token', data.token);
-    localStorage.setItem('amitus_auth_user', state.auth.user);
-    localStorage.setItem('amitus_auth_role', state.auth.role);
+    state.auth.idleTimeoutMinutes = data.idleTimeoutMinutes ?? 30;
+    resetIdleLockTimer();
 
     closeModal('modal-director-login');
     updateAuthHeaderUi();
@@ -7431,13 +7437,40 @@ async function handleGoogleCredentialResponse(response) {
   }
 }
 
+let idleLockTimerHandle = null;
+function resetIdleLockTimer() {
+  if (idleLockTimerHandle) {
+    clearTimeout(idleLockTimerHandle);
+    idleLockTimerHandle = null;
+  }
+  if (!state.auth || !state.auth.isAuthenticated) return;
+  const mins = Number(state.settings?.auth?.idleTimeoutMinutes ?? state.auth.idleTimeoutMinutes ?? 30);
+  if (!Number.isFinite(mins) || mins <= 0) return;
+
+  idleLockTimerHandle = setTimeout(() => {
+    if (state.auth && state.auth.isAuthenticated) {
+      directorLogout(true);
+    }
+  }, mins * 60 * 1000);
+}
+
+['click', 'keydown', 'touchstart'].forEach(evtName => {
+  window.addEventListener(evtName, () => {
+    if (state.auth && state.auth.isAuthenticated) resetIdleLockTimer();
+  }, { passive: true });
+});
+
 function openDirectorLoginModal() {
   const passInput = document.getElementById('login-password');
+  const userInput = document.getElementById('login-username');
+  const currentRole = document.getElementById('login-role-hint')?.value || 'director';
   if (passInput) passInput.value = '';
+  selectLoginRole(currentRole);
   initGoogleSignInButton();
   openModal('modal-director-login');
   setTimeout(() => {
-    if (passInput) passInput.focus();
+    if (userInput && !userInput.value) userInput.focus();
+    else if (passInput) passInput.focus();
   }, 200);
 }
 
@@ -7450,6 +7483,7 @@ function selectLoginRole(role) {
   const dirPill = document.getElementById('role-pill-director');
   const supPill = document.getElementById('role-pill-supervisor');
   const staffPill = document.getElementById('role-pill-staff');
+  const pwdOnly = Boolean(state.settings?.auth?.ownerPasswordOnly);
 
   if (roleHintInput) roleHintInput.value = role;
 
@@ -7462,15 +7496,15 @@ function selectLoginRole(role) {
 
   if (role === 'director') {
     if (dirPill) { dirPill.classList.add('btn-primary'); dirPill.classList.remove('btn-outline'); }
-    if (userLabel) userLabel.innerHTML = 'Owner Username / Role <span class="req">*</span>';
-    if (userInput) { userInput.value = 'amitus'; userInput.placeholder = 'e.g. amitus'; }
-    if (passLabel) passLabel.innerHTML = 'PIN or Password <span class="req">*</span>';
-    if (passInput) passInput.placeholder = 'Enter your private PIN or password';
+    if (userLabel) userLabel.innerHTML = 'Owner Username / Mobile <span class="req">*</span>';
+    if (userInput) { userInput.placeholder = 'Enter Owner username'; }
+    if (passLabel) passLabel.innerHTML = pwdOnly ? 'Strong Owner Password <span class="req">*</span>' : 'PIN or Password <span class="req">*</span>';
+    if (passInput) passInput.placeholder = pwdOnly ? 'Enter strong Owner password (PIN disabled)' : 'Enter your private PIN or password';
   } else if (role === 'supervisor') {
     if (supPill) { supPill.classList.add('btn-primary'); supPill.classList.remove('btn-outline'); }
     if (userLabel) userLabel.innerHTML = 'Supervisor Username <span class="req">*</span>';
-    if (userInput) { userInput.value = 'supervisor'; userInput.placeholder = 'e.g. supervisor'; }
-    if (passLabel) passLabel.innerHTML = 'Supervisor Quick PIN <span class="req">*</span>';
+    if (userInput) { userInput.placeholder = 'Enter supervisor username'; }
+    if (passLabel) passLabel.innerHTML = 'Supervisor PIN <span class="req">*</span>';
     if (passInput) passInput.placeholder = 'Enter Supervisor PIN';
   } else if (role === 'staff') {
     if (staffPill) { staffPill.classList.add('btn-primary'); staffPill.classList.remove('btn-outline'); }
@@ -7482,7 +7516,6 @@ function selectLoginRole(role) {
 
   if (passInput) {
     passInput.value = '';
-    if (role !== 'staff') passInput.focus();
   }
 }
 
@@ -7504,24 +7537,92 @@ function triggerGoogleSignInPrompt() {
 function openChangeCredentialsModal() {
   const auth = state.settings?.auth || {};
   const modeEl = document.getElementById('cred-mode');
+  const idleEl = document.getElementById('cred-idle-timeout');
+  const pwdOnlyEl = document.getElementById('cred-owner-password-only');
   const userEl = document.getElementById('cred-username');
   const passEl = document.getElementById('cred-password');
   const pinEl = document.getElementById('cred-pin');
   const supPinEl = document.getElementById('cred-supervisor-pin');
   const staffPinEl = document.getElementById('cred-staff-pin');
+  const curPassEl = document.getElementById('cred-current-password');
   const emailEl = document.getElementById('cred-google-email');
   const clientIdEl = document.getElementById('cred-google-client-id');
 
   if (modeEl && auth.mode) modeEl.value = auth.mode;
+  if (idleEl) idleEl.value = String(auth.idleTimeoutMinutes ?? 30);
+  if (pwdOnlyEl) pwdOnlyEl.value = auth.ownerPasswordOnly ? 'true' : 'false';
   if (userEl) userEl.value = auth.username || 'amitus';
   if (passEl) passEl.value = '';
   if (pinEl) pinEl.value = '';
   if (supPinEl) supPinEl.value = '';
   if (staffPinEl) staffPinEl.value = '';
+  if (curPassEl) curPassEl.value = '';
   if (emailEl) emailEl.value = auth.googleEmail || 'amitusinfra2014@gmail.com';
   if (clientIdEl) clientIdEl.value = auth.googleClientId || '';
 
   openModal('modal-change-credentials');
+  loadActiveSessionsForModal();
+}
+
+async function loadActiveSessionsForModal() {
+  const container = document.getElementById('active-sessions-list');
+  if (!container) return;
+  container.innerHTML = 'Loading active sessions...';
+  try {
+    const res = await apiFetch('/api/auth/sessions');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load sessions');
+    const list = data.sessions || [];
+    if (list.length === 0) {
+      container.innerHTML = '<div style="padding:0.5rem;">No active sessions found.</div>';
+      return;
+    }
+    container.innerHTML = list.map(s => `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;padding:0.45rem 0.55rem;margin-bottom:0.35rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);">
+        <div>
+          <div style="font-weight:700;color:var(--text-main);">
+            ${s.user} <span class="badge" style="font-size:0.65rem;">${s.role}</span>
+            ${s.isCurrent ? '<span class="badge badge-success" style="font-size:0.65rem;">This Device</span>' : ''}
+          </div>
+          <div style="font-size:0.68rem;color:var(--text-muted);">
+            IP: ${s.ip} • Active: ${new Date(s.lastSeen || s.loginTime).toLocaleString('en-IN')}
+          </div>
+        </div>
+        ${s.isCurrent ? '' : `<button type="button" class="btn btn-xs btn-outline" style="color:var(--danger);" onclick="revokeSingleSession('${s.sessionId}')">Revoke</button>`}
+      </div>
+    `).join('');
+  } catch (err) {
+    container.innerHTML = `<div style="color:var(--danger);">${err.message}</div>`;
+  }
+}
+
+async function revokeSingleSession(sessionId) {
+  try {
+    const res = await apiFetch(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to revoke session');
+    showToast('Device session revoked!', 'success');
+    await loadActiveSessionsForModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function logoutAllOtherDevices() {
+  if (!confirm('Log out all other Owner, Supervisor, and Staff devices immediately? This device will stay signed in.')) return;
+  try {
+    const res = await apiFetch('/api/auth/logout-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ includeSelf: false })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to revoke sessions');
+    showToast(data.message || 'All other sessions logged out!', 'success');
+    await loadActiveSessionsForModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 async function submitDirectorLogin(e) {
@@ -7529,13 +7630,14 @@ async function submitDirectorLogin(e) {
   const username = document.getElementById('login-username')?.value.trim() || '';
   const password = document.getElementById('login-password')?.value.trim() || '';
   const roleHint = document.getElementById('login-role-hint')?.value || '';
-  const remember = document.getElementById('login-remember-me')?.checked;
+  const remember = Boolean(document.getElementById('login-remember-me')?.checked);
 
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password, role: roleHint })
+      body: JSON.stringify({ username, password, role: roleHint, remember })
     });
 
     const data = await res.json();
@@ -7544,24 +7646,12 @@ async function submitDirectorLogin(e) {
     }
 
     state.auth.isAuthenticated = true;
-    state.auth.token = data.token;
     state.auth.role = data.role || 'director';
     state.auth.user = data.user || (data.role === 'supervisor' ? 'Site Supervisor' : 'Santanu Bhaumik');
     state.auth.employeeId = data.employeeId || null;
     state.auth.mode = data.mode || 'hybrid';
-
-    if (remember) {
-      localStorage.setItem('amitus_auth_token', data.token);
-      localStorage.setItem('amitus_auth_user', state.auth.user);
-      localStorage.setItem('amitus_auth_role', state.auth.role);
-      if (state.auth.employeeId) localStorage.setItem('amitus_auth_emp_id', state.auth.employeeId);
-      else localStorage.removeItem('amitus_auth_emp_id');
-    } else {
-      sessionStorage.setItem('amitus_auth_token', data.token);
-      sessionStorage.setItem('amitus_auth_role', state.auth.role);
-      if (state.auth.employeeId) sessionStorage.setItem('amitus_auth_emp_id', state.auth.employeeId);
-      else sessionStorage.removeItem('amitus_auth_emp_id');
-    }
+    state.auth.idleTimeoutMinutes = data.idleTimeoutMinutes ?? 30;
+    resetIdleLockTimer();
 
     closeModal('modal-director-login');
     updateAuthHeaderUi();
@@ -7577,7 +7667,7 @@ async function submitDirectorLogin(e) {
       state.pendingTargetTab = null;
     }
 
-    // Reload full data with token
+    // Reload full data with HttpOnly session cookie
     await loadData();
 
     // If user clicked an operational tab prior to login, switch to it!
@@ -7591,33 +7681,30 @@ async function submitDirectorLogin(e) {
   }
 }
 
-async function directorLogout() {
+async function directorLogout(fromIdleTimeout = false) {
+  if (idleLockTimerHandle) {
+    clearTimeout(idleLockTimerHandle);
+    idleLockTimerHandle = null;
+  }
   try {
-    if (state.auth && state.auth.token) {
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + state.auth.token }
-      }).catch(() => {});
-    }
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin'
+    }).catch(() => {});
   } catch(e) {}
 
   state.auth.isAuthenticated = false;
-  state.auth.token = null;
-  state.auth.user = null;
   state.auth.role = null;
+  state.auth.user = null;
   state.auth.employeeId = null;
   state.selectedProjectId = 'all';
-  localStorage.removeItem('amitus_auth_token');
-  localStorage.removeItem('amitus_auth_user');
-  localStorage.removeItem('amitus_auth_role');
-  localStorage.removeItem('amitus_auth_emp_id');
-  sessionStorage.removeItem('amitus_auth_token');
-  sessionStorage.removeItem('amitus_auth_role');
-  sessionStorage.removeItem('amitus_auth_emp_id');
 
   updateAuthHeaderUi();
   switchTab('home');
-  showToast('Logged out. Portal locked.', 'info');
+  showToast(
+    fromIdleTimeout ? '🔒 Portal auto-locked due to inactivity.' : 'Logged out. Portal locked.',
+    fromIdleTimeout ? 'warning' : 'info'
+  );
   loadData();
 }
 
@@ -7628,11 +7715,27 @@ async function submitChangeCredentials(e) {
   const pin = document.getElementById('cred-pin')?.value.trim();
   const supervisorPin = document.getElementById('cred-supervisor-pin')?.value.trim();
   const staffPin = document.getElementById('cred-staff-pin')?.value.trim();
+  const currentPassword = document.getElementById('cred-current-password')?.value.trim();
+  const ownerPasswordOnly = document.getElementById('cred-owner-password-only')?.value === 'true';
+  const idleTimeoutMinutes = Number(document.getElementById('cred-idle-timeout')?.value ?? 30);
   const googleEmail = document.getElementById('cred-google-email')?.value.trim();
   const googleClientId = document.getElementById('cred-google-client-id')?.value.trim();
   const mode = document.getElementById('cred-mode')?.value;
 
-  const payload = { username, googleEmail, googleClientId, mode };
+  if (!currentPassword) {
+    showToast('Please enter your current Owner password or PIN to save changes.', 'warning');
+    return;
+  }
+
+  const payload = {
+    username,
+    currentPassword,
+    ownerPasswordOnly,
+    idleTimeoutMinutes,
+    googleEmail,
+    googleClientId,
+    mode
+  };
   if (password) payload.password = password;
   if (pin) payload.pin = pin;
   if (supervisorPin) payload.supervisorPin = supervisorPin;
@@ -7653,6 +7756,7 @@ async function submitChangeCredentials(e) {
     closeModal('modal-change-credentials');
     showToast(data.message || 'Credentials and PINs updated successfully!', 'success');
     await loadData();
+    resetIdleLockTimer();
   } catch (err) {
     showToast(err.message, 'error');
   }

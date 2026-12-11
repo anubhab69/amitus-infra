@@ -177,62 +177,144 @@ const SECURITY_HEADERS = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'
 };
 
+const WEAK_PINS = new Set([
+  '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999',
+  '1234', '4321', '12345', '54321', '00000', '11111', '123456', '654321', '000000', '111111'
+]);
+
+function isWeakPin(pinStr) {
+  const s = String(pinStr || '').trim();
+  if (!s) return true;
+  if (WEAK_PINS.has(s.toLowerCase())) return true;
+  if (/^(.)\1+$/.test(s)) return true;
+  if (s.length >= 4 && ('0123456789'.includes(s) || '9876543210'.includes(s))) return true;
+  return false;
+}
+
+function getSessionId(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex').slice(0, 16);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers['cookie'] || '';
+  raw.split(';').forEach(part => {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch (_) {
+        out[k] = v;
+      }
+    }
+  });
+  return out;
+}
+
+function extractRequestToken(req) {
+  const authHeader = req.headers['authorization'] || '';
+  if (authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  const cookies = parseCookies(req);
+  return cookies.amitus_session || '';
+}
+
+function buildSessionCookie(req, token, remember = true) {
+  const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isSecure = proto === 'https';
+  const parts = [
+    `amitus_session=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/'
+  ];
+  if (remember) {
+    parts.push(`Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`);
+  }
+  if (isSecure) {
+    parts.push('Secure');
+  }
+  return parts.join('; ');
+}
+
+function buildClearCookie(req) {
+  const proto = (req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isSecure = proto === 'https';
+  return `amitus_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${isSecure ? '; Secure' : ''}`;
+}
+
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'];
   if (fwd) return fwd.split(',')[0].trim();
   return req.socket?.remoteAddress || 'unknown';
 }
 
-function checkRateLimit(ip) {
+function getRateLimitKeys(ip, accountIdentifier = '') {
+  const keys = [];
+  if (ip) keys.push(`ip:${ip}`);
+  const acct = String(accountIdentifier || '').trim().toLowerCase();
+  if (acct) keys.push(`acct:${acct}`);
+  return keys;
+}
+
+function checkRateLimit(ip, accountIdentifier = '') {
   const now = Date.now();
-  const record = loginAttempts.get(ip);
-  if (!record) return { allowed: true };
+  const keys = getRateLimitKeys(ip, accountIdentifier);
 
-  if (record.blockedUntil && now < record.blockedUntil) {
-    const remainingSeconds = Math.ceil((record.blockedUntil - now) / 1000);
-    return {
-      allowed: false,
-      message: `Too many failed attempts. Login locked for ${remainingSeconds}s.`
-    };
-  }
+  for (const key of keys) {
+    const record = loginAttempts.get(key);
+    if (!record) continue;
 
-  if (now - record.lastAttempt > 15 * 60 * 1000) {
-    loginAttempts.delete(ip);
-    return { allowed: true };
+    if (record.blockedUntil && now < record.blockedUntil) {
+      const remainingSeconds = Math.ceil((record.blockedUntil - now) / 1000);
+      return {
+        allowed: false,
+        message: `Too many failed attempts. Login locked for ${remainingSeconds}s.`
+      };
+    }
+
+    if (now - record.lastAttempt > 15 * 60 * 1000) {
+      loginAttempts.delete(key);
+    }
   }
 
   return { allowed: true };
 }
 
-function recordFailedLogin(ip) {
+function recordFailedLogin(ip, accountIdentifier = '') {
   const now = Date.now();
-  const record = loginAttempts.get(ip) || { attempts: 0, lastAttempt: now };
-  record.attempts += 1;
-  record.lastAttempt = now;
+  const keys = getRateLimitKeys(ip, accountIdentifier);
 
-  if (record.attempts >= 5) {
-    record.blockedUntil = now + 15 * 60 * 1000; // 15 min lock
+  for (const key of keys) {
+    const record = loginAttempts.get(key) || { attempts: 0, lastAttempt: now };
+    record.attempts += 1;
+    record.lastAttempt = now;
+
+    if (record.attempts >= 5) {
+      record.blockedUntil = now + 15 * 60 * 1000; // 15 min lock
+    }
+    loginAttempts.set(key, record);
   }
-  loginAttempts.set(ip, record);
 }
 
-function resetFailedLogins(ip) {
-  loginAttempts.delete(ip);
+function resetFailedLogins(ip, accountIdentifier = '') {
+  getRateLimitKeys(ip, accountIdentifier).forEach(k => loginAttempts.delete(k));
 }
 
 function getAuthenticatedUser(req) {
-  const authHeader = req.headers['authorization'] || '';
-  if (authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (activeSessions.has(token)) {
-      const session = activeSessions.get(token);
-      if (Date.now() - session.loginTime > SESSION_TTL_MS) {
-        activeSessions.delete(token);
-        saveSessions();
-        return null;
-      }
-      return session;
+  const token = extractRequestToken(req);
+  if (token && activeSessions.has(token)) {
+    const session = activeSessions.get(token);
+    if (Date.now() - session.loginTime > SESSION_TTL_MS) {
+      activeSessions.delete(token);
+      saveSessions();
+      return null;
     }
+    session.lastSeen = Date.now();
+    return session;
   }
   return null;
 }
@@ -1061,13 +1143,14 @@ function parseJsonBody(req) {
   });
 }
 
-function sendJson(res, statusCode, data) {
+function sendJson(res, statusCode, data, extraHeaders = {}) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    ...SECURITY_HEADERS
+    ...SECURITY_HEADERS,
+    ...extraHeaders
   });
   res.end(JSON.stringify(data));
 }
@@ -1195,6 +1278,8 @@ const server = http.createServer(async (req, res) => {
         // Strict Director-Only Endpoints (Blocked for both Supervisor and Staff)
         const isDirectorOnly = (
           pathname === '/api/auth/update-credentials' ||
+          pathname === '/api/auth/sessions' || pathname.startsWith('/api/auth/sessions/') ||
+          pathname === '/api/auth/logout-all' ||
           pathname === '/api/backup' ||
           pathname === '/api/backups' || pathname.startsWith('/api/backups/') ||
           pathname === '/api/system/status' || pathname === '/api/system/cloud-sync' ||
@@ -1221,8 +1306,16 @@ const server = http.createServer(async (req, res) => {
 
       // 0. Authentication API
       if (pathname === '/api/auth/login' && method === 'POST') {
+        loadDatabase();
+        const body = await parseJsonBody(req);
         const clientIp = getClientIp(req);
-        const rateCheck = checkRateLimit(clientIp);
+        const u = (body.username || '').trim().toLowerCase();
+        const p = (body.password || body.pin || '').trim();
+        const reqRole = (body.role || '').trim().toLowerCase();
+        const remember = body.remember !== false;
+        const rateAcctKey = u || (reqRole ? `role:${reqRole}` : '');
+
+        const rateCheck = checkRateLimit(clientIp, rateAcctKey);
         if (!rateCheck.allowed) {
           return sendJson(res, 429, {
             success: false,
@@ -1230,8 +1323,14 @@ const server = http.createServer(async (req, res) => {
           });
         }
 
-        loadDatabase();
-        const body = await parseJsonBody(req);
+        if (!u || !p) {
+          recordFailedLogin(clientIp, rateAcctKey);
+          return sendJson(res, 401, {
+            success: false,
+            error: 'Username/Phone and Password/PIN are both required'
+          });
+        }
+
         const authConfig = dbCache.settings.auth || {
           enabled: true,
           mode: 'hybrid',
@@ -1244,35 +1343,35 @@ const server = http.createServer(async (req, res) => {
           supervisorName: 'Site Supervisor (Munshi)'
         };
 
-        const u = (body.username || '').trim().toLowerCase();
-        const p = (body.password || body.pin || '').trim();
-        const reqRole = (body.role || '').trim().toLowerCase();
-
         const storedDirPin = authConfig.pin || '77877';
         const storedDirPass = authConfig.password || 'amitus2001';
         const directorUser = (authConfig.username || 'amitus').trim().toLowerCase();
         const storedSupPin = authConfig.supervisorPin || '1234';
         const storedStaffPin = authConfig.staffPin || '4321';
+        const ownerPasswordOnly = Boolean(authConfig.ownerPasswordOnly);
+        const ua = String(req.headers['user-agent'] || '').slice(0, 90);
 
-        // 1. Check Owner / Managing Director Credentials
-        const validDirectorUser = !u ||
-                                  u === directorUser ||
+        // 1. Check Owner / Managing Director Credentials (explicit username/phone required — no blank/generic bypass)
+        const validDirectorUser = u === directorUser ||
                                   (authConfig.phone && u === authConfig.phone.replace(/\D/g, '')) ||
-                                  u === 'amitus' ||
-                                  u === 'director' ||
-                                  u === 'owner' ||
-                                  u === 'admin';
+                                  u === 'amitus';
 
-        const validDirectorPass = verifySecret(p, storedDirPass) || verifySecret(p, storedDirPin);
+        const validDirectorPass = ownerPasswordOnly
+          ? verifySecret(p, storedDirPass)
+          : (verifySecret(p, storedDirPass) || verifySecret(p, storedDirPin));
 
         if ((!reqRole || reqRole === 'director' || reqRole === 'owner') && validDirectorUser && validDirectorPass) {
-          resetFailedLogins(clientIp);
+          resetFailedLogins(clientIp, rateAcctKey);
           const token = crypto.randomBytes(32).toString('hex');
+          const nowTs = Date.now();
           const session = {
             token,
             user: authConfig.directorName || 'Santanu Bhaumik (Owner)',
             role: 'director',
-            loginTime: Date.now()
+            ip: clientIp,
+            userAgent: ua,
+            loginTime: nowTs,
+            lastSeen: nowTs
           };
           activeSessions.set(token, session);
           saveSessions();
@@ -1282,22 +1381,28 @@ const server = http.createServer(async (req, res) => {
             user: session.user,
             role: 'director',
             mode: authConfig.mode || 'hybrid',
+            idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
             message: 'Owner / Director authentication successful'
-          });
+          }, { 'Set-Cookie': buildSessionCookie(req, token, remember) });
         }
 
-        // 2. Check Site Supervisor Credentials
-        const validSupervisorUser = !u || u === 'supervisor' || u === 'munshi' || u === 'site' || u === 'amitus' || reqRole === 'supervisor';
+        // 2. Check Site Supervisor Credentials (explicit supervisor username required)
+        const supUser = (authConfig.supervisorUsername || 'supervisor').trim().toLowerCase();
+        const validSupervisorUser = u === supUser || u === 'supervisor';
         const validSupervisorPin = verifySecret(p, storedSupPin);
 
         if ((!reqRole || reqRole === 'supervisor') && validSupervisorUser && validSupervisorPin) {
-          resetFailedLogins(clientIp);
+          resetFailedLogins(clientIp, rateAcctKey);
           const token = crypto.randomBytes(32).toString('hex');
+          const nowTs = Date.now();
           const session = {
             token,
             user: authConfig.supervisorName || 'Site Supervisor (Munshi)',
             role: 'supervisor',
-            loginTime: Date.now()
+            ip: clientIp,
+            userAgent: ua,
+            loginTime: nowTs,
+            lastSeen: nowTs
           };
           activeSessions.set(token, session);
           saveSessions();
@@ -1307,8 +1412,9 @@ const server = http.createServer(async (req, res) => {
             user: session.user,
             role: 'supervisor',
             mode: authConfig.mode || 'hybrid',
+            idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
             message: 'Site Supervisor authentication successful'
-          });
+          }, { 'Set-Cookie': buildSessionCookie(req, token, remember) });
         }
 
         // 3. Check Individual Staff Self-Attendance Credentials (Phone or Employee ID + PIN)
@@ -1317,15 +1423,19 @@ const server = http.createServer(async (req, res) => {
           if (matchedEmp) {
             const expectedStaffSecret = matchedEmp.staffPin ? matchedEmp.staffPin : storedStaffPin;
             if (verifySecret(p, expectedStaffSecret)) {
-              resetFailedLogins(clientIp);
+              resetFailedLogins(clientIp, rateAcctKey);
               const token = crypto.randomBytes(32).toString('hex');
+              const nowTs = Date.now();
               const session = {
                 token,
                 user: matchedEmp.name,
                 role: 'staff',
                 employeeId: matchedEmp.id,
                 projectId: matchedEmp.assignedProjectId || matchedEmp.projectId || '',
-                loginTime: Date.now()
+                ip: clientIp,
+                userAgent: ua,
+                loginTime: nowTs,
+                lastSeen: nowTs
               };
               activeSessions.set(token, session);
               saveSessions();
@@ -1337,27 +1447,37 @@ const server = http.createServer(async (req, res) => {
                 employeeId: matchedEmp.id,
                 projectId: session.projectId,
                 mode: authConfig.mode || 'hybrid',
+                idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
                 message: `Staff self-attendance login verified for ${matchedEmp.name}`
-              });
+              }, { 'Set-Cookie': buildSessionCookie(req, token, remember) });
             }
           }
         }
 
-        recordFailedLogin(clientIp);
+        recordFailedLogin(clientIp, rateAcctKey);
         return sendJson(res, 401, {
           success: false,
-          error: 'Invalid Username, Password, or PIN'
+          error: ownerPasswordOnly && (!reqRole || reqRole === 'director' || reqRole === 'owner') && validDirectorUser && verifySecret(p, storedDirPin)
+            ? 'Owner PIN login is disabled (Password-Only security policy enabled)'
+            : 'Invalid Username, Password, or PIN'
         });
       }
 
-      // 0b. Google Sign-In Authentication (Verified Google Identity Token)
+      // 0b. Google Sign-In Authentication (Verified Google Identity Token + Rate Limiting)
       if (pathname === '/api/auth/google' && method === 'POST') {
+        const clientIp = getClientIp(req);
+        const rateCheck = checkRateLimit(clientIp, 'google-oauth');
+        if (!rateCheck.allowed) {
+          return sendJson(res, 429, { success: false, error: rateCheck.message });
+        }
+
         loadDatabase();
         const body = await parseJsonBody(req);
         const { credential } = body;
         const authConfig = dbCache.settings.auth || {};
 
         if (!credential || typeof credential !== 'string') {
+          recordFailedLogin(clientIp, 'google-oauth');
           return sendJson(res, 400, {
             success: false,
             error: 'Verified Google Sign-In token is required. Configure Google OAuth Client ID in Director Settings.'
@@ -1368,6 +1488,7 @@ const server = http.createServer(async (req, res) => {
         try {
           payload = await verifyGoogleIdToken(credential, authConfig.googleClientId || '');
         } catch (err) {
+          recordFailedLogin(clientIp, 'google-oauth');
           return sendJson(res, 401, {
             success: false,
             error: err.message || 'Google token verification failed'
@@ -1382,13 +1503,18 @@ const server = http.createServer(async (req, res) => {
         ].filter(Boolean);
 
         if (userEmail && allowedEmails.includes(userEmail)) {
+          resetFailedLogins(clientIp, 'google-oauth');
           const token = crypto.randomBytes(32).toString('hex');
+          const nowTs = Date.now();
           const session = {
             token,
             user: payload.name || authConfig.directorName || `Director (${userEmail})`,
             email: userEmail,
             role: 'director',
-            loginTime: Date.now()
+            ip: clientIp,
+            userAgent: String(req.headers['user-agent'] || '').slice(0, 90),
+            loginTime: nowTs,
+            lastSeen: nowTs
           };
           activeSessions.set(token, session);
           saveSessions();
@@ -1398,10 +1524,12 @@ const server = http.createServer(async (req, res) => {
             user: session.user,
             role: 'director',
             mode: authConfig.mode || 'hybrid',
+            idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
             message: 'Google Sign-In successful'
-          });
+          }, { 'Set-Cookie': buildSessionCookie(req, token, true) });
         }
 
+        recordFailedLogin(clientIp, 'google-oauth');
         return sendJson(res, 403, {
           success: false,
           error: `Google account (${userEmail || 'unknown'}) is not authorized for Director access.`
@@ -1423,13 +1551,76 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/auth/logout' && method === 'POST') {
-        const authHeader = req.headers['authorization'] || '';
-        if (authHeader.startsWith('Bearer ')) {
-          const token = authHeader.slice(7).trim();
+        const token = extractRequestToken(req);
+        if (token) {
           activeSessions.delete(token);
           saveSessions();
         }
-        return sendJson(res, 200, { success: true, message: 'Logged out successfully' });
+        return sendJson(res, 200, { success: true, message: 'Logged out successfully' }, {
+          'Set-Cookie': buildClearCookie(req)
+        });
+      }
+
+      if (pathname === '/api/auth/sessions' && method === 'GET') {
+        const currentToken = extractRequestToken(req);
+        const list = [];
+        activeSessions.forEach((sess, token) => {
+          list.push({
+            sessionId: getSessionId(token),
+            user: sess.user,
+            role: sess.role,
+            ip: sess.ip || 'unknown',
+            userAgent: sess.userAgent || 'Browser / API',
+            loginTime: sess.loginTime,
+            lastSeen: sess.lastSeen || sess.loginTime,
+            isCurrent: token === currentToken
+          });
+        });
+        list.sort((a, b) => (b.lastSeen || b.loginTime) - (a.lastSeen || a.loginTime));
+        return sendJson(res, 200, { success: true, sessions: list });
+      }
+
+      if (pathname === '/api/auth/logout-all' && method === 'POST') {
+        const body = await parseJsonBody(req);
+        const currentToken = extractRequestToken(req);
+        const includeSelf = Boolean(body.includeSelf);
+        let revokedCount = 0;
+
+        for (const token of Array.from(activeSessions.keys())) {
+          if (includeSelf || token !== currentToken) {
+            activeSessions.delete(token);
+            revokedCount++;
+          }
+        }
+        saveSessions();
+
+        const extraHeaders = includeSelf ? { 'Set-Cookie': buildClearCookie(req) } : {};
+        return sendJson(res, 200, {
+          success: true,
+          revokedCount,
+          message: includeSelf
+            ? `Logged out all ${revokedCount} active sessions.`
+            : `Revoked ${revokedCount} other active session(s).`
+        }, extraHeaders);
+      }
+
+      if (pathname.startsWith('/api/auth/sessions/') && method === 'DELETE') {
+        const targetSessId = pathname.replace('/api/auth/sessions/', '').trim();
+        const currentToken = extractRequestToken(req);
+        let foundToken = null;
+        for (const token of activeSessions.keys()) {
+          if (getSessionId(token) === targetSessId) {
+            foundToken = token;
+            break;
+          }
+        }
+        if (!foundToken) {
+          return sendJson(res, 404, { error: 'Session not found' });
+        }
+        activeSessions.delete(foundToken);
+        saveSessions();
+        const extra = foundToken === currentToken ? { 'Set-Cookie': buildClearCookie(req) } : {};
+        return sendJson(res, 200, { success: true, message: 'Session revoked cleanly' }, extra);
       }
 
       if (pathname === '/api/auth/update-credentials' && method === 'POST') {
@@ -1439,14 +1630,51 @@ const server = http.createServer(async (req, res) => {
 
         const body = await parseJsonBody(req);
         dbCache.settings.auth = dbCache.settings.auth || {};
-        if (body.username && body.username.trim()) dbCache.settings.auth.username = body.username.trim();
-        if (body.password && body.password.trim()) dbCache.settings.auth.password = hashSecret(body.password.trim());
-        if (body.pin && body.pin.trim()) dbCache.settings.auth.pin = hashSecret(body.pin.trim());
-        if (body.supervisorPin && body.supervisorPin.trim()) dbCache.settings.auth.supervisorPin = hashSecret(body.supervisorPin.trim());
-        if (body.staffPin && body.staffPin.trim()) dbCache.settings.auth.staffPin = hashSecret(body.staffPin.trim());
-        if (body.googleClientId !== undefined) dbCache.settings.auth.googleClientId = body.googleClientId.trim();
-        if (body.googleEmail && body.googleEmail.trim()) dbCache.settings.auth.googleEmail = body.googleEmail.trim().toLowerCase();
-        if (body.mode) dbCache.settings.auth.mode = body.mode;
+        const authCfg = dbCache.settings.auth;
+
+        // Require current Owner password or PIN whenever updating credentials or security policy
+        const curSecret = String(body.currentPassword || '').trim();
+        const validCurrent = curSecret && (verifySecret(curSecret, authCfg.password) || verifySecret(curSecret, authCfg.pin));
+        if (!validCurrent) {
+          return sendJson(res, 401, { error: 'Current Owner password or PIN is required to update security credentials' });
+        }
+
+        if (body.password && body.password.trim()) {
+          const newPass = body.password.trim();
+          if (newPass.length < 8) {
+            return sendJson(res, 400, { error: 'Owner Password must be at least 8 characters long' });
+          }
+        }
+
+        for (const [field, label] of [
+          ['pin', 'Owner Quick PIN'],
+          ['supervisorPin', 'Supervisor PIN'],
+          ['staffPin', 'Default Staff PIN']
+        ]) {
+          if (body[field] && body[field].trim()) {
+            const val = body[field].trim();
+            if (val.length < 6) {
+              return sendJson(res, 400, { error: `${label} must be at least 6 digits/characters for strong security` });
+            }
+            if (isWeakPin(val)) {
+              return sendJson(res, 400, { error: `${label} is too predictable (avoid sequential or repeated digits like 123456 or 000000)` });
+            }
+          }
+        }
+
+        if (body.username && body.username.trim()) authCfg.username = body.username.trim();
+        if (body.password && body.password.trim()) authCfg.password = hashSecret(body.password.trim());
+        if (body.pin && body.pin.trim()) authCfg.pin = hashSecret(body.pin.trim());
+        if (body.supervisorPin && body.supervisorPin.trim()) authCfg.supervisorPin = hashSecret(body.supervisorPin.trim());
+        if (body.staffPin && body.staffPin.trim()) authCfg.staffPin = hashSecret(body.staffPin.trim());
+        if (body.ownerPasswordOnly !== undefined) authCfg.ownerPasswordOnly = Boolean(body.ownerPasswordOnly);
+        if (body.idleTimeoutMinutes !== undefined) {
+          const idleMins = Math.max(0, Math.min(240, Number(body.idleTimeoutMinutes) || 0));
+          authCfg.idleTimeoutMinutes = idleMins;
+        }
+        if (body.googleClientId !== undefined) authCfg.googleClientId = body.googleClientId.trim();
+        if (body.googleEmail && body.googleEmail.trim()) authCfg.googleEmail = body.googleEmail.trim().toLowerCase();
+        if (body.mode) authCfg.mode = body.mode;
 
         saveDatabase();
         return sendJson(res, 200, { success: true, message: 'Security credentials and PINs updated & hashed successfully!' });
@@ -1467,6 +1695,8 @@ const server = http.createServer(async (req, res) => {
           publicSettings.auth = {
             enabled: true,
             mode: authConfig.mode || 'hybrid',
+            ownerPasswordOnly: Boolean(authConfig.ownerPasswordOnly),
+            idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
             googleClientId: authConfig.googleClientId || ''
           };
 
@@ -1505,6 +1735,8 @@ const server = http.createServer(async (req, res) => {
         safeSettings.auth = {
           enabled: true,
           mode: authConfig.mode || 'hybrid',
+          ownerPasswordOnly: Boolean(authConfig.ownerPasswordOnly),
+          idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
           username: authConfig.username || 'amitus',
           googleClientId: authConfig.googleClientId || '',
           googleEmail: authConfig.googleEmail || 'amitusinfra2014@gmail.com'
@@ -1841,7 +2073,11 @@ const server = http.createServer(async (req, res) => {
             notes: body.notes || ''
           };
           if (body.staffPin && String(body.staffPin).trim()) {
-            newEmp.staffPin = hashSecret(String(body.staffPin).trim());
+            const pVal = String(body.staffPin).trim();
+            if (pVal.length < 6 || isWeakPin(pVal)) {
+              return sendJson(res, 400, { error: 'Personal Staff PIN must be at least 6 non-sequential digits/characters' });
+            }
+            newEmp.staffPin = hashSecret(pVal);
           }
 
           dbCache.employees.unshift(newEmp);
@@ -1869,14 +2105,34 @@ const server = http.createServer(async (req, res) => {
           if (clearStaffPin) {
             delete nextEmp.staffPin;
           } else if (rawStaffPin && String(rawStaffPin).trim()) {
-            nextEmp.staffPin = hashSecret(String(rawStaffPin).trim());
+            const pVal = String(rawStaffPin).trim();
+            if (pVal.length < 6 || isWeakPin(pVal)) {
+              return sendJson(res, 400, { error: 'Personal Staff PIN must be at least 6 non-sequential digits/characters' });
+            }
+            nextEmp.staffPin = hashSecret(pVal);
           }
           dbCache.employees[empIndex] = nextEmp;
+          if (nextEmp.status && nextEmp.status !== 'Active') {
+            let kicked = false;
+            for (const [tok, sess] of Array.from(activeSessions.entries())) {
+              if (sess && sess.employeeId === empId) {
+                activeSessions.delete(tok);
+                kicked = true;
+              }
+            }
+            if (kicked) saveSessions();
+          }
           saveDatabase();
           return sendJson(res, 200, { success: true, employee: sanitizeEmployeeForDirector(dbCache.employees[empIndex]) });
         }
 
         if (method === 'DELETE') {
+          for (const [tok, sess] of Array.from(activeSessions.entries())) {
+            if (sess && sess.employeeId === empId) {
+              activeSessions.delete(tok);
+            }
+          }
+          saveSessions();
           dbCache.employees.splice(empIndex, 1);
           saveDatabase();
           return sendJson(res, 200, { success: true, message: 'Employee removed' });

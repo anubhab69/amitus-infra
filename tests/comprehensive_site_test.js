@@ -259,21 +259,66 @@ async function runTestSuite() {
     assert(supDeleteInv.statusCode === 403, 'Supervisor DELETE /api/inventory rejected with 403 Forbidden');
 
     // ----------------------------------------------------
-    // TEST 6: Credential Hashing & Removal of Hardcoded PIN Backdoors
+    // TEST 6: Credential Hashing, Strong Policies, HttpOnly Cookies & Session Controls
     // ----------------------------------------------------
-    console.log('\n6. Testing Custom Credential Hashing & No Hardcoded Fallback...');
-    const customUpdate = await makeRequest('POST', '/api/auth/update-credentials', { pin: '88988' }, { Authorization: `Bearer ${dirToken}` });
-    assert(customUpdate.statusCode === 200, 'Updating Director PIN to custom value succeeds');
+    console.log('\n6. Testing Strong Credential Policies, HttpOnly Cookies & Session Controls...');
+    const blankUserBlocked = await makeRequest('POST', '/api/auth/login', { username: '', pin: '77877' }, { 'x-forwarded-for': '198.51.100.9' });
+    assert(blankUserBlocked.statusCode === 401, 'Blank username login attempt is strictly REJECTED with 401');
+
+    const missingCurPass = await makeRequest('POST', '/api/auth/update-credentials', { pin: '889881' }, { Authorization: `Bearer ${dirToken}` });
+    assert(missingCurPass.statusCode === 401, 'Credential change without currentPassword is REJECTED with 401');
+
+    const weakPinBlocked = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', supervisorPin: '123456' }, { Authorization: `Bearer ${dirToken}` });
+    assert(weakPinBlocked.statusCode === 400, 'Predictable sequential PIN (123456) is REJECTED with 400');
+
+    const shortPassBlocked = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', password: 'abc' }, { Authorization: `Bearer ${dirToken}` });
+    assert(shortPassBlocked.statusCode === 400, 'Short Owner password (<8 chars) is REJECTED with 400');
+
+    const customUpdate = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', pin: '889881' }, { Authorization: `Bearer ${dirToken}` });
+    assert(customUpdate.statusCode === 200, 'Updating Director PIN to strong 6-digit value succeeds with currentPassword');
 
     const oldPinBlocked = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '77877' }, { 'x-forwarded-for': '198.51.100.10' });
     assert(oldPinBlocked.statusCode === 401, 'Old default PIN (77877) is REJECTED after custom PIN set (no hardcoded backdoor)');
 
-    const newPinOk = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '88988' }, { 'x-forwarded-for': '198.51.100.11' });
-    assert(newPinOk.statusCode === 200, 'New hashed custom PIN (88988) logs in successfully');
+    const newPinOk = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '889881' }, { 'x-forwarded-for': '198.51.100.11' });
+    assert(newPinOk.statusCode === 200, 'New hashed strong PIN (889881) logs in successfully');
 
-    // Restore default hashed PIN cleanly so existing workflow stays functional
-    const restoreDefault = await makeRequest('POST', '/api/auth/update-credentials', { password: 'amitus2001', pin: '77877', supervisorPin: '1234', staffPin: '4321' }, { Authorization: `Bearer ${dirToken}` });
-    assert(restoreDefault.statusCode === 200, 'Default credentials restored cleanly in hashed form');
+    // HttpOnly Cookie authentication check
+    const setCookieHeader = [].concat(newPinOk.headers['set-cookie'] || []).join('; ');
+    assert(setCookieHeader.includes('amitus_session=') && setCookieHeader.includes('HttpOnly') && setCookieHeader.includes('SameSite=Strict'), 'Login sets HttpOnly SameSite=Strict session cookie');
+    const cookieMatch = setCookieHeader.match(/amitus_session=([^;]+)/);
+    const cookieHeaderVal = cookieMatch ? `amitus_session=${cookieMatch[1]}` : '';
+    const cookieAuthData = await makeRequest('GET', '/api/data', null, { Cookie: cookieHeaderVal });
+    assert(cookieAuthData.statusCode === 200 && cookieAuthData.data.authenticated === true, 'GET /api/data authenticates seamlessly via HttpOnly cookie');
+
+    // Password-Only Policy enforcement
+    const enablePwdOnly = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', ownerPasswordOnly: true }, { Authorization: `Bearer ${dirToken}` });
+    assert(enablePwdOnly.statusCode === 200, 'Enabling Owner Password-Only policy succeeds');
+    const pinRejectedPwdOnly = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '889881' }, { 'x-forwarded-for': '198.51.100.12' });
+    assert(pinRejectedPwdOnly.statusCode === 401, 'Owner Quick PIN is REJECTED when ownerPasswordOnly policy is active');
+    const passAllowedPwdOnly = await makeRequest('POST', '/api/auth/login', { username: 'amitus', password: 'amitus2001' }, { 'x-forwarded-for': '198.51.100.13' });
+    assert(passAllowedPwdOnly.statusCode === 200, 'Owner strong password login still succeeds when ownerPasswordOnly is active');
+
+    // Active sessions list & single/all revocation
+    const supSessionsForbidden = await makeRequest('GET', '/api/auth/sessions', null, { Authorization: `Bearer ${supToken}` });
+    assert(supSessionsForbidden.statusCode === 403, 'Supervisor GET /api/auth/sessions rejected with 403 Forbidden');
+    const dirSessions = await makeRequest('GET', '/api/auth/sessions', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      dirSessions.statusCode === 200 &&
+      Array.isArray(dirSessions.data.sessions) &&
+      dirSessions.data.sessions.length >= 2 &&
+      dirSessions.data.sessions.every(s => Boolean(s.sessionId) && !s.token),
+      'Director GET /api/auth/sessions lists active devices without exposing raw tokens'
+    );
+    const remoteDirSess = dirSessions.data.sessions.find(s => s.role === 'director' && !s.isCurrent);
+    if (remoteDirSess) {
+      const revokeRes = await makeRequest('DELETE', `/api/auth/sessions/${remoteDirSess.sessionId}`, null, { Authorization: `Bearer ${dirToken}` });
+      assert(revokeRes.statusCode === 200, 'Director can revoke an individual active device session');
+    }
+
+    // Restore balanced mode cleanly in isolated DB
+    const restoreDefault = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', password: 'amitus2001', pin: '778771', ownerPasswordOnly: false }, { Authorization: `Bearer ${dirToken}` });
+    assert(restoreDefault.statusCode === 200, 'Credentials & balanced mode restored cleanly in hashed form');
 
     // ----------------------------------------------------
     // TEST 7: Google Sign-In Endpoint Security
@@ -286,15 +331,14 @@ async function runTestSuite() {
     assert(fakeTokenRejected.statusCode === 401, 'Forged Google ID token rejected with 401');
 
     // ----------------------------------------------------
-    // TEST 8: Brute Force Rate Limiting
+    // TEST 8: Per-IP & Per-Account Brute Force Rate Limiting
     // ----------------------------------------------------
-    console.log('\n8. Testing Brute Force Rate Limiter...');
-    const testIpHeader = { 'x-forwarded-for': '203.0.113.195' };
+    console.log('\n8. Testing Per-IP & Per-Account Brute Force Rate Limiter...');
     for (let i = 1; i <= 5; i++) {
-      await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '00000' }, testIpHeader);
+      await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '00000' }, { 'x-forwarded-for': `203.0.113.${190 + i}` });
     }
-    const blockedAttempt = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '00000' }, testIpHeader);
-    assert(blockedAttempt.statusCode === 429, '6th consecutive bad attempt blocked with HTTP 429 Too Many Requests');
+    const blockedAttempt = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '00000' }, { 'x-forwarded-for': '203.0.113.250' });
+    assert(blockedAttempt.statusCode === 429, '6th consecutive bad attempt for same account blocked with HTTP 429 even across rotating IPs');
     assert(blockedAttempt.data.error.includes('Too many failed attempts'), 'Rate limit lock message received');
 
     // ----------------------------------------------------
@@ -550,15 +594,18 @@ async function runTestSuite() {
     }, { Authorization: `Bearer ${staffToken}` });
     assert(staffSelfBulk.statusCode === 200, 'Staff self attendance save succeeds for own account');
 
-    // Per-employee custom PIN overrides global default PIN cleanly
-    const setPersonalPin = await makeRequest('PUT', `/api/employees/${emp2Id}`, { staffPin: '9988' }, { Authorization: `Bearer ${dirToken}` });
-    assert(setPersonalPin.statusCode === 200 && setPersonalPin.data.employee.hasCustomPin === true, 'Owner sets hashed personal Staff PIN for emp2');
+    // Per-employee custom PIN overrides global default PIN cleanly (strong 6-digit minimum enforced)
+    const weakEmpPinBlocked = await makeRequest('PUT', `/api/employees/${emp2Id}`, { staffPin: '123456' }, { Authorization: `Bearer ${dirToken}` });
+    assert(weakEmpPinBlocked.statusCode === 400, 'Predictable personal Staff PIN rejected with 400');
+
+    const setPersonalPin = await makeRequest('PUT', `/api/employees/${emp2Id}`, { staffPin: '998877' }, { Authorization: `Bearer ${dirToken}` });
+    assert(setPersonalPin.statusCode === 200 && setPersonalPin.data.employee.hasCustomPin === true, 'Owner sets hashed strong personal Staff PIN for emp2');
 
     const emp2DefaultRejected = await makeRequest('POST', '/api/auth/login', { username: emp2Id, pin: '4321', role: 'staff' }, { 'x-forwarded-for': '198.51.100.22' });
     assert(emp2DefaultRejected.statusCode === 401, 'Global Staff PIN rejected for emp2 once personal PIN is configured');
 
-    const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: emp2Id, pin: '9988', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
-    assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === emp2Id, 'emp2 logs in cleanly with personal PIN (9988)');
+    const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: emp2Id, pin: '998877', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
+    assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === emp2Id, 'emp2 logs in cleanly with personal PIN (998877)');
 
     // Staff site progress photo upload (POST allowed, showcaseOnHome coerced false, DELETE blocked 403)
     const staffPhotoUpload = await makeRequest('POST', '/api/site-photos', {
@@ -807,9 +854,15 @@ async function runTestSuite() {
     }
 
     // ----------------------------------------------------
-    // TEST 14: Session Logout & Invalidation
+    // TEST 14: Session Logout, Force Logout All Devices & Invalidation
     // ----------------------------------------------------
-    console.log('\n14. Testing Session Invalidation (Logout)...');
+    console.log('\n14. Testing Session Invalidation (Logout & Logout All Devices)...');
+    const logoutAllRes = await makeRequest('POST', '/api/auth/logout-all', { includeSelf: false }, { Authorization: `Bearer ${dirToken}` });
+    assert(logoutAllRes.statusCode === 200 && logoutAllRes.data.revokedCount >= 1, 'Director POST /api/auth/logout-all revokes all other device sessions');
+
+    const supVerifyAfterAll = await makeRequest('POST', '/api/auth/verify', null, { Authorization: `Bearer ${supToken}` });
+    assert(supVerifyAfterAll.statusCode === 401, 'Supervisor session is immediately invalidated after logout-all');
+
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 
