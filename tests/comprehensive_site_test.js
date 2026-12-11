@@ -274,8 +274,29 @@ async function runTestSuite() {
     const shortPassBlocked = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', password: 'abc' }, { Authorization: `Bearer ${dirToken}` });
     assert(shortPassBlocked.statusCode === 400, 'Short Owner password (<8 chars) is REJECTED with 400');
 
-    const customUpdate = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', pin: '889881' }, { Authorization: `Bearer ${dirToken}` });
-    assert(customUpdate.statusCode === 200, 'Updating Director PIN to strong 6-digit value succeeds with currentPassword');
+    // Changing ONLY password auto-disables untouched default 77877 PIN and rejects old password & old PIN
+    const passOnlyChange = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', password: 'NewStrongPass2026', ownerPasswordOnly: false }, { Authorization: `Bearer ${dirToken}` });
+    assert(passOnlyChange.statusCode === 200 && passOnlyChange.data.disabledDefaultPin === true, 'Changing password without changing default 77877 PIN auto-disables default PIN');
+
+    const oldPassRejected = await makeRequest('POST', '/api/auth/login', { username: 'amitus', password: 'amitus2001' }, { 'x-forwarded-for': '198.51.100.8' });
+    assert(oldPassRejected.statusCode === 401, 'Previous password (amitus2001) is REJECTED after password change');
+
+    const oldDefaultPinRejected = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '77877' }, { 'x-forwarded-for': '198.51.100.81' });
+    assert(oldDefaultPinRejected.statusCode === 401, 'Old default Quick PIN (77877) is REJECTED after password change');
+
+    const newPassOk = await makeRequest('POST', '/api/auth/login', { username: 'amitus', password: 'NewStrongPass2026' }, { 'x-forwarded-for': '198.51.100.82' });
+    assert(newPassOk.statusCode === 200, 'New password (NewStrongPass2026) logs in cleanly');
+
+    // Custom username enforcement (no hardcoded 'amitus' fallback)
+    const userRenameRes = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'NewStrongPass2026', username: 'santanu_dir' }, { Authorization: `Bearer ${dirToken}` });
+    assert(userRenameRes.statusCode === 200, 'Changing Owner username succeeds');
+    const oldUserBlocked = await makeRequest('POST', '/api/auth/login', { username: 'amitus', password: 'NewStrongPass2026' }, { 'x-forwarded-for': '198.51.100.83' });
+    assert(oldUserBlocked.statusCode === 401, 'Old username alias (amitus) is REJECTED after username change');
+    await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'NewStrongPass2026', username: 'amitus', password: 'amitus2001', pin: '778771', ownerPasswordOnly: false }, { Authorization: `Bearer ${dirToken}` });
+
+    // Restore default PIN cleanly in isolated test flow for subsequent PIN-change assertion
+    const restoreForPinTest = await makeRequest('POST', '/api/auth/update-credentials', { currentPassword: 'amitus2001', pin: '889881' }, { Authorization: `Bearer ${dirToken}` });
+    assert(restoreForPinTest.statusCode === 200, 'Updating Director PIN to strong 6-digit value succeeds with currentPassword');
 
     const oldPinBlocked = await makeRequest('POST', '/api/auth/login', { username: 'amitus', pin: '77877' }, { 'x-forwarded-for': '198.51.100.10' });
     assert(oldPinBlocked.statusCode === 401, 'Old default PIN (77877) is REJECTED after custom PIN set (no hardcoded backdoor)');

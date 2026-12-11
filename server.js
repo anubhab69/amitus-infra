@@ -1343,22 +1343,21 @@ const server = http.createServer(async (req, res) => {
           supervisorName: 'Site Supervisor (Munshi)'
         };
 
-        const storedDirPin = authConfig.pin || '77877';
-        const storedDirPass = authConfig.password || 'amitus2001';
+        const storedDirPin = authConfig.pin !== undefined ? authConfig.pin : '77877';
+        const storedDirPass = authConfig.password !== undefined ? authConfig.password : 'amitus2001';
         const directorUser = (authConfig.username || 'amitus').trim().toLowerCase();
-        const storedSupPin = authConfig.supervisorPin || '1234';
-        const storedStaffPin = authConfig.staffPin || '4321';
+        const storedSupPin = authConfig.supervisorPin !== undefined ? authConfig.supervisorPin : '1234';
+        const storedStaffPin = authConfig.staffPin !== undefined ? authConfig.staffPin : '4321';
         const ownerPasswordOnly = Boolean(authConfig.ownerPasswordOnly);
         const ua = String(req.headers['user-agent'] || '').slice(0, 90);
 
-        // 1. Check Owner / Managing Director Credentials (explicit username/phone required — no blank/generic bypass)
+        // 1. Check Owner / Managing Director Credentials (explicit username/phone required — no blank/hardcoded alias)
         const validDirectorUser = u === directorUser ||
-                                  (authConfig.phone && u === authConfig.phone.replace(/\D/g, '')) ||
-                                  u === 'amitus';
+                                  (authConfig.phone && u === authConfig.phone.replace(/\D/g, ''));
 
         const validDirectorPass = ownerPasswordOnly
           ? verifySecret(p, storedDirPass)
-          : (verifySecret(p, storedDirPass) || verifySecret(p, storedDirPin));
+          : (verifySecret(p, storedDirPass) || (Boolean(storedDirPin) && verifySecret(p, storedDirPin)));
 
         if ((!reqRole || reqRole === 'director' || reqRole === 'owner') && validDirectorUser && validDirectorPass) {
           resetFailedLogins(clientIp, rateAcctKey);
@@ -1662,12 +1661,32 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
+        const hadNewPassword = Boolean(body.password && body.password.trim());
+        const hadNewPin = Boolean(body.pin && body.pin.trim());
+        let disabledDefaultPin = false;
+
         if (body.username && body.username.trim()) authCfg.username = body.username.trim();
-        if (body.password && body.password.trim()) authCfg.password = hashSecret(body.password.trim());
-        if (body.pin && body.pin.trim()) authCfg.pin = hashSecret(body.pin.trim());
+        if (hadNewPassword) authCfg.password = hashSecret(body.password.trim());
+        if (hadNewPin) {
+          authCfg.pin = hashSecret(body.pin.trim());
+        } else if (body.clearOwnerPin === true) {
+          authCfg.pin = '';
+          authCfg.ownerPasswordOnly = true;
+        }
         if (body.supervisorPin && body.supervisorPin.trim()) authCfg.supervisorPin = hashSecret(body.supervisorPin.trim());
         if (body.staffPin && body.staffPin.trim()) authCfg.staffPin = hashSecret(body.staffPin.trim());
-        if (body.ownerPasswordOnly !== undefined) authCfg.ownerPasswordOnly = Boolean(body.ownerPasswordOnly);
+
+        if (body.ownerPasswordOnly !== undefined) {
+          authCfg.ownerPasswordOnly = Boolean(body.ownerPasswordOnly);
+        }
+
+        // Security guard: if Owner updates password without changing/setting a new Quick PIN
+        // and the insecure default PIN (77877) is still active, disable 77877 automatically!
+        if (hadNewPassword && !hadNewPin && authCfg.pin && verifySecret('77877', authCfg.pin)) {
+          authCfg.pin = '';
+          authCfg.ownerPasswordOnly = true;
+          disabledDefaultPin = true;
+        }
         if (body.idleTimeoutMinutes !== undefined) {
           const idleMins = Math.max(0, Math.min(240, Number(body.idleTimeoutMinutes) || 0));
           authCfg.idleTimeoutMinutes = idleMins;
@@ -1677,7 +1696,13 @@ const server = http.createServer(async (req, res) => {
         if (body.mode) authCfg.mode = body.mode;
 
         saveDatabase();
-        return sendJson(res, 200, { success: true, message: 'Security credentials and PINs updated & hashed successfully!' });
+        return sendJson(res, 200, {
+          success: true,
+          disabledDefaultPin,
+          message: disabledDefaultPin
+            ? 'Password updated! Default Quick PIN (77877) was automatically disabled so old credentials can no longer sign in.'
+            : 'Security credentials and PINs updated & hashed successfully!'
+        });
       }
 
       // 1. Full Data + Stats
