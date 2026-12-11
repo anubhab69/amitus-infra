@@ -133,7 +133,13 @@ async function runTestSuite() {
 
   const serverProc = spawn(process.execPath, [path.join(rootDir, 'server.js')], {
     cwd: rootDir,
-    env: { ...process.env, PORT: String(TEST_PORT), DATA_DIR: tempDataDir },
+    env: {
+      ...process.env,
+      PORT: String(TEST_PORT),
+      DATA_DIR: tempDataDir,
+      DISABLE_DOTENV: 'true',
+      DISABLE_CLOUD_STORAGE: 'true'
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
 

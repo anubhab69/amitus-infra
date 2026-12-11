@@ -13,8 +13,10 @@ CREATE INDEX IF NOT EXISTS idx_amitus_kv_store_id_pattern
 -- Enable Row Level Security (only Service Role Key on your Node.js server reads/writes)
 ALTER TABLE public.amitus_kv_store ENABLE ROW LEVEL SECURITY;
 
--- Block anonymous/public browser access via anon key
+-- Block anonymous/public browser access via anon key, allow server service_role
 REVOKE ALL ON TABLE public.amitus_kv_store FROM anon, authenticated;
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.amitus_kv_store TO service_role;
 
 CREATE POLICY "deny_all_client_roles"
   ON public.amitus_kv_store

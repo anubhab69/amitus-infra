@@ -7,6 +7,33 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
+
+// Zero-dependency .env loader (for local cloud DB testing without external packages)
+if (process.env.DISABLE_DOTENV !== 'true') {
+  const envFile = path.join(__dirname, '.env');
+  if (fs.existsSync(envFile)) {
+    try {
+      const lines = fs.readFileSync(envFile, 'utf-8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx === -1) continue;
+        const key = trimmed.slice(0, eqIdx).trim();
+        let val = trimmed.slice(eqIdx + 1).trim();
+        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+          val = val.slice(1, -1);
+        }
+        if (key && process.env[key] === undefined) {
+          process.env[key] = val;
+        }
+      }
+    } catch (err) {
+      console.error('Warning loading .env:', err.message);
+    }
+  }
+}
+
 const { createStorageEngine } = require('./lib/cloudStorage');
 const { createBackupManager, sanitizeBackupPayload } = require('./lib/backupManager');
 
