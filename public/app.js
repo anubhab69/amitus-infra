@@ -4687,42 +4687,55 @@ function renderHomePage(container) {
     </div>
 
     <!-- 3b. Live Construction Site Progress Gallery Showcase -->
-    <div class="home-section-header" style="margin-top:2.5rem;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.5rem;">
-        <div>
-          <h2>Live Construction Site Progress</h2>
-          <p>Real-time photographic documentation of our active civil construction, slab casting, and finishing.</p>
-        </div>
-        ${state.auth && state.auth.isAuthenticated ? `
-          <button class="btn btn-sm btn-outline" onclick="switchTab('site-photos')">
-            📸 View Full Gallery →
-          </button>
-        ` : ''}
-      </div>
-    </div>
-
-    <div class="photo-gallery-grid" style="margin-bottom:2.5rem;">
-      ${(state.sitePhotos || []).filter(p => p.showcaseOnHome !== false).slice(0, 3).map(p => `
-        <div class="photo-card">
-          <div class="photo-img-wrap">
-            <img src="${p.imageUrl || 'logo.jpg'}" alt="${p.title}">
-            <div class="photo-phase-tag">${p.phase}</div>
-          </div>
-          <div style="padding:1rem;">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.25rem;">
-              <span style="font-size:0.75rem;color:var(--primary);font-weight:700;">${p.projectName}</span>
-              <span style="font-size:0.7rem;color:var(--text-muted);">${p.date}</span>
+    ${(() => {
+      const showcasePhotos = (state.sitePhotos || []).filter(p => p.showcaseOnHome !== false).slice(0, 3);
+      return `
+        <div class="home-section-header" style="margin-top:2.5rem;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.5rem;">
+            <div>
+              <h2>Live Construction Site Progress</h2>
+              <p>Real-time photographic documentation of our active civil construction, slab casting, and finishing.</p>
             </div>
-            <h4 style="font-size:0.95rem;font-weight:800;color:var(--text-main);line-height:1.4;margin-bottom:0.4rem;">
-              ${p.title}
-            </h4>
-            <p style="font-size:0.775rem;color:var(--text-muted);line-height:1.4;">
-              ${p.caption}
-            </p>
+            ${state.auth && state.auth.isAuthenticated ? `
+              <button class="btn btn-sm btn-outline" onclick="switchTab('site-photos')">
+                📸 View Full Gallery →
+              </button>
+            ` : ''}
           </div>
         </div>
-      `).join('')}
-    </div>
+
+        ${showcasePhotos.length > 0 ? `
+          <div class="photo-gallery-grid" style="margin-bottom:2.5rem;">
+            ${showcasePhotos.map(p => `
+              <div class="photo-card">
+                <div class="photo-img-wrap">
+                  <img src="${p.imageUrl || 'logo.jpg'}" alt="${p.title}">
+                  <div class="photo-phase-tag">${p.phase}</div>
+                </div>
+                <div style="padding:1rem;">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.25rem;">
+                    <span style="font-size:0.75rem;color:var(--primary);font-weight:700;">${p.projectName}</span>
+                    <span style="font-size:0.7rem;color:var(--text-muted);">${p.date}</span>
+                  </div>
+                  <h4 style="font-size:0.95rem;font-weight:800;color:var(--text-main);line-height:1.4;margin-bottom:0.4rem;">
+                    ${p.title}
+                  </h4>
+                  <p style="font-size:0.775rem;color:var(--text-muted);line-height:1.4;">
+                    ${p.caption}
+                  </p>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="content-card" style="padding:2rem;text-align:center;margin-bottom:2.5rem;border:1px dashed var(--border);">
+            <div style="font-size:1.75rem;margin-bottom:0.4rem;">📸</div>
+            <h4 style="margin:0 0 0.25rem 0;">No Site Progress Photos Uploaded Yet</h4>
+            <p style="font-size:0.82rem;color:var(--text-muted);margin:0;">Site supervisors and staff can upload real construction photos after signing in.</p>
+          </div>
+        `}
+      `;
+    })()}
 
     <!-- 4. Director's Heritage & Personal Quality Guarantee -->
     <div class="home-quote-card">
@@ -6439,7 +6452,14 @@ function renderFlatBooking(container) {
     ` : ''}
 
     <!-- Project-Grouped Floor-by-Floor Flat Matrix -->
-    ${displayProjectSections.map(ps => {
+    ${allFlats.length === 0 && activeFilter === 'all' ? `
+      <div class="content-card" style="padding:2.25rem;text-align:center;">
+        <div style="font-size:2rem;margin-bottom:0.4rem;">🏢</div>
+        <h3 style="margin:0 0 0.3rem 0;">No Flats / Units Registered Yet</h3>
+        <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:1rem;">Click "+ Add Unit" on any project card above or "+ Add Flat / Unit" to register your residential flats and start tracking bookings.</p>
+        <button class="btn btn-primary btn-sm" onclick="openAddFlatModal('')">➕ Add First Flat / Unit</button>
+      </div>
+    ` : displayProjectSections.map(ps => {
       if (ps.flats.length === 0) {
         return `
           <div class="content-card" style="padding:2rem;text-align:center;">

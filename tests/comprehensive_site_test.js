@@ -1,11 +1,14 @@
 // Automated End-to-End Security & Functional Verification Suite
-// Amitus Infra Management System
+// Amitus Infra Management System (Self-Isolated Temp DB Runner)
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
 
-const BASE_URL = 'http://localhost:3000';
+const TEST_PORT = 3199;
+const BASE_URL = `http://localhost:${TEST_PORT}`;
 let passedTests = 0;
 let failedTests = 0;
 
@@ -54,12 +57,89 @@ function makeRequest(method, reqPath, data = null, headers = {}) {
   });
 }
 
+async function waitForServer(timeoutMs = 10000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await makeRequest('GET', '/');
+      if (res.statusCode === 200) return;
+    } catch (_) {}
+    await new Promise(r => setTimeout(r, 150));
+  }
+  throw new Error('Isolated test server failed to start within timeout');
+}
+
+async function seedIsolatedFixtures(dirToken) {
+  const emp1Res = await makeRequest('POST', '/api/employees', {
+    name: 'Vikram Malhotra',
+    role: 'Site Supervisor',
+    wageType: 'Monthly Salary',
+    wageRate: 42000,
+    phone: '9811234567',
+    projectId: 'proj_horizon'
+  }, { Authorization: `Bearer ${dirToken}` });
+
+  const emp2Res = await makeRequest('POST', '/api/employees', {
+    name: 'Ramesh Das',
+    role: 'Head Mason',
+    wageType: 'Daily Wage',
+    wageRate: 750,
+    phone: '9811234568',
+    projectId: 'proj_horizon'
+  }, { Authorization: `Bearer ${dirToken}` });
+
+  const sampleDivs = [
+    { name: 'OPC Cement 53 Grade', category: 'Cement & Concrete', division: 'Civil Items', unit: 'Bags', quantity: 50, unitRate: 410 },
+    { name: 'CPVC Pipe 1 Inch', category: 'Plumbing & Sanitary', division: 'Plumbing', unit: 'Lengths/Pipes', quantity: 40, unitRate: 280 },
+    { name: 'FR Copper Wire 2.5 sqmm', category: 'Electrical & Wiring', division: 'Electrical', unit: 'Coils', quantity: 20, unitRate: 1850 },
+    { name: 'WeatherCoat Exterior Emulsion', category: 'Paints & Colours', division: 'Colours', unit: 'Litres', quantity: 60, unitRate: 340 },
+    { name: 'SS Mortise Lock Set', category: 'Tools & Hardware', division: 'Hardware', unit: 'Pieces/Nos', quantity: 30, unitRate: 650 },
+    { name: 'Jaguar Basin Mixer Tap', category: 'CP & Sanitary', division: 'CP & Sanitary', unit: 'Pieces/Nos', quantity: 15, unitRate: 2400 }
+  ];
+
+  for (const item of sampleDivs) {
+    await makeRequest('POST', '/api/inventory', {
+      projectId: 'proj_horizon',
+      openingStock: item.quantity,
+      ...item
+    }, { Authorization: `Bearer ${dirToken}` });
+  }
+
+  await makeRequest('POST', '/api/flats', {
+    projectId: 'proj_horizon',
+    flatNumber: 'A-101',
+    floor: '1st Floor',
+    bhk: '3BHK',
+    areaSqFt: 1450,
+    basePrice: 6500000,
+    facing: 'East'
+  }, { Authorization: `Bearer ${dirToken}` });
+
+  return {
+    emp1Id: emp1Res.data?.employee?.id,
+    emp2Id: emp2Res.data?.employee?.id
+  };
+}
+
 async function runTestSuite() {
   console.log('\n======================================================');
   console.log('🛡️  AMITUS INFRA — SECURITY & FUNCTIONAL TEST SUITE');
   console.log('======================================================\n');
 
+  const rootDir = path.join(__dirname, '..');
+  const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'amitus-test-'));
+  fs.copyFileSync(path.join(rootDir, 'data', 'inventory_db.json'), path.join(tempDataDir, 'inventory_db.json'));
+  fs.copyFileSync(path.join(rootDir, 'data', 'presets.json'), path.join(tempDataDir, 'presets.json'));
+
+  const serverProc = spawn(process.execPath, [path.join(rootDir, 'server.js')], {
+    cwd: rootDir,
+    env: { ...process.env, PORT: String(TEST_PORT), DATA_DIR: tempDataDir },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
   try {
+    await waitForServer();
+
     // ----------------------------------------------------
     // TEST 1: OWASP Security Headers & No Subsidy UI
     // ----------------------------------------------------
@@ -112,8 +192,11 @@ async function runTestSuite() {
     const dirToken = dirLogin.data.token;
     assert(typeof dirToken === 'string' && dirToken.length === 64, 'High-entropy 64-char hex session token issued');
 
-    // Verify session persisted on disk
-    const sessionsFile = path.join(__dirname, '..', 'data', 'sessions.json');
+    // Seed ephemeral fixtures inside the isolated temp DATA_DIR (never touches real data/inventory_db.json)
+    const { emp1Id, emp2Id } = await seedIsolatedFixtures(dirToken);
+
+    // Verify session persisted on disk in isolated tempDataDir
+    const sessionsFile = path.join(tempDataDir, 'sessions.json');
     assert(fs.existsSync(sessionsFile), 'sessions.json file created for restart persistence');
     const savedSessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf-8'));
     assert(Boolean(savedSessions[dirToken]), 'Director session token saved in sessions.json');
@@ -212,15 +295,15 @@ async function runTestSuite() {
     // TEST 9: Geotracking Attendance & Geofence Verification
     // ----------------------------------------------------
     console.log('\n9. Testing Geotracking Attendance & Geofence Verification...');
-    const unauthGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: 'emp_1', lat: 23.8298, lng: 91.2918 });
+    const unauthGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: emp1Id, lat: 23.8298, lng: 91.2918 });
     assert(unauthGeo.statusCode === 401, 'Unauthenticated POST /api/attendance/geo-checkin blocked with 401');
 
-    const invalidGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: 'emp_1', action: 'checkin' }, { Authorization: `Bearer ${dirToken}` });
+    const invalidGeo = await makeRequest('POST', '/api/attendance/geo-checkin', { employeeId: emp1Id, action: 'checkin' }, { Authorization: `Bearer ${dirToken}` });
     assert(invalidGeo.statusCode === 400, 'Geo check-in without GPS coordinates rejected with 400');
 
-    // Inside AG4-SHIB geofence (23.8298247, 91.2917605, radius 200m) for Salaried Supervisor emp_1
+    // Inside AG4-SHIB geofence (23.8298247, 91.2917605, radius 200m) for Salaried Supervisor emp1Id
     const geoInRes = await makeRequest('POST', '/api/attendance/geo-checkin', {
-      employeeId: 'emp_1',
+      employeeId: emp1Id,
       projectId: 'proj_horizon',
       date: '2099-01-15',
       action: 'checkin',
@@ -235,7 +318,7 @@ async function runTestSuite() {
 
     // Outside geofence check-in via Supervisor role (also tests Supervisor access + outside warning + redaction)
     const geoOutSup = await makeRequest('POST', '/api/attendance/geo-checkin', {
-      employeeId: 'emp_2',
+      employeeId: emp2Id,
       projectId: 'proj_horizon',
       date: '2099-01-15',
       action: 'checkin',
@@ -249,7 +332,7 @@ async function runTestSuite() {
 
     // Geo Check-Out test
     const geoOutClock = await makeRequest('POST', '/api/attendance/geo-checkin', {
-      employeeId: 'emp_1',
+      employeeId: emp1Id,
       projectId: 'proj_horizon',
       date: '2099-01-15',
       action: 'checkout',
@@ -298,10 +381,10 @@ async function runTestSuite() {
     const ledgerDivs = new Set(dirLedger.data.rows.map(r => r.division));
     assert(
       ['Civil Items', 'Plumbing', 'Electrical', 'Colours', 'Hardware', 'CP & Sanitary'].every(d => ledgerDivs.has(d)),
-      'Live inventory spans all 6 divisions (Civil Items, Plumbing, Electrical, Colours, Hardware, CP & Sanitary)'
+      'Inventory register supports & reports all 6 divisions (Civil Items, Plumbing, Electrical, Colours, Hardware, CP & Sanitary)'
     );
 
-    // Create temporary Hardware item in Godown -> Transfer to Site -> Deal Stock -> Set Opening -> Delete cleanup
+    // Create temporary Hardware item in Godown -> Transfer to Site -> Deal Stock -> Delete cleanup
     const tempItemRes = await makeRequest('POST', '/api/inventory', {
       projectId: 'proj_yard',
       name: 'Temp Test Hinges Box',
@@ -405,7 +488,7 @@ async function runTestSuite() {
       pin: '4321',
       role: 'staff'
     }, { 'x-forwarded-for': '198.51.100.21' });
-    assert(staffLogin.statusCode === 200 && staffLogin.data.role === 'staff' && staffLogin.data.employeeId === 'emp_1', 'Staff login via registered phone + Staff PIN (4321) succeeds');
+    assert(staffLogin.statusCode === 200 && staffLogin.data.role === 'staff' && staffLogin.data.employeeId === emp1Id, 'Staff login via registered phone + Staff PIN (4321) succeeds');
     const staffToken = staffLogin.data.token;
 
     const staffData = await makeRequest('GET', '/api/data', null, { Authorization: `Bearer ${staffToken}` });
@@ -413,10 +496,10 @@ async function runTestSuite() {
       staffData.statusCode === 200 &&
       staffData.data.role === 'staff' &&
       staffData.data.employees.length === 1 &&
-      staffData.data.employees[0].id === 'emp_1' &&
+      staffData.data.employees[0].id === emp1Id &&
       staffData.data.inventory.length === 0 &&
       staffData.data.cashFlowEntries.length === 0 &&
-      staffData.data.attendance.every(a => a.employeeId === 'emp_1' && a.earned === undefined),
+      staffData.data.attendance.every(a => a.employeeId === emp1Id && a.earned === undefined),
       'Staff /api/data strictly returns ONLY own employee profile & own attendance (zero inventory/financials/peers)'
     );
 
@@ -429,47 +512,47 @@ async function runTestSuite() {
     const staffBlockedCsv = await makeRequest('GET', '/api/export/csv?type=attendance', null, { Authorization: `Bearer ${staffToken}` });
     assert(staffBlockedCsv.statusCode === 403, 'Staff CSV export rejected with 403 Forbidden');
 
-    // Attempt to mark attendance for ANOTHER employee (emp_2) must be rejected with 403
+    // Attempt to mark attendance for ANOTHER employee (emp2Id) must be rejected with 403
     const staffOtherGeoBlocked = await makeRequest('POST', '/api/attendance/geo-checkin', {
-      employeeId: 'emp_2',
+      employeeId: emp2Id,
       action: 'checkin',
       lat: 23.8299,
       lng: 91.2918
     }, { Authorization: `Bearer ${staffToken}` });
-    assert(staffOtherGeoBlocked.statusCode === 403, 'Staff geo-checkin for ANOTHER employee (emp_2) rejected with 403 Forbidden');
+    assert(staffOtherGeoBlocked.statusCode === 403, 'Staff geo-checkin for ANOTHER employee rejected with 403 Forbidden');
 
     const staffOtherBulkBlocked = await makeRequest('POST', '/api/attendance', {
       date: '2099-01-16',
-      records: [{ employeeId: 'emp_2', status: 'present' }]
+      records: [{ employeeId: emp2Id, status: 'present' }]
     }, { Authorization: `Bearer ${staffToken}` });
     assert(staffOtherBulkBlocked.statusCode === 403, 'Staff bulk attendance for ANOTHER employee rejected with 403 Forbidden');
 
     // Self geo-checkin & self regular attendance save SUCCEEDS
     const staffSelfGeo = await makeRequest('POST', '/api/attendance/geo-checkin', {
-      employeeId: 'emp_1',
+      employeeId: emp1Id,
       date: '2099-01-16',
       action: 'checkin',
       lat: 23.8299,
       lng: 91.2918,
       accuracy: 10
     }, { Authorization: `Bearer ${staffToken}` });
-    assert(staffSelfGeo.statusCode === 200 && staffSelfGeo.data.record.employeeId === 'emp_1', 'Staff self geo-checkin succeeds for own account (emp_1)');
+    assert(staffSelfGeo.statusCode === 200 && staffSelfGeo.data.record.employeeId === emp1Id, 'Staff self geo-checkin succeeds for own account');
 
     const staffSelfBulk = await makeRequest('POST', '/api/attendance', {
       date: '2099-01-16',
-      records: [{ employeeId: 'emp_1', status: 'present', remarks: 'Self punch test' }]
+      records: [{ employeeId: emp1Id, status: 'present', remarks: 'Self punch test' }]
     }, { Authorization: `Bearer ${staffToken}` });
     assert(staffSelfBulk.statusCode === 200, 'Staff self attendance save succeeds for own account');
 
     // Per-employee custom PIN overrides global default PIN cleanly
-    const setPersonalPin = await makeRequest('PUT', '/api/employees/emp_2', { staffPin: '9988' }, { Authorization: `Bearer ${dirToken}` });
-    assert(setPersonalPin.statusCode === 200 && setPersonalPin.data.employee.hasCustomPin === true, 'Owner sets hashed personal Staff PIN for emp_2');
+    const setPersonalPin = await makeRequest('PUT', `/api/employees/${emp2Id}`, { staffPin: '9988' }, { Authorization: `Bearer ${dirToken}` });
+    assert(setPersonalPin.statusCode === 200 && setPersonalPin.data.employee.hasCustomPin === true, 'Owner sets hashed personal Staff PIN for emp2');
 
-    const emp2DefaultRejected = await makeRequest('POST', '/api/auth/login', { username: 'emp_2', pin: '4321', role: 'staff' }, { 'x-forwarded-for': '198.51.100.22' });
-    assert(emp2DefaultRejected.statusCode === 401, 'Global Staff PIN rejected for emp_2 once personal PIN is configured');
+    const emp2DefaultRejected = await makeRequest('POST', '/api/auth/login', { username: emp2Id, pin: '4321', role: 'staff' }, { 'x-forwarded-for': '198.51.100.22' });
+    assert(emp2DefaultRejected.statusCode === 401, 'Global Staff PIN rejected for emp2 once personal PIN is configured');
 
-    const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: 'emp_2', pin: '9988', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
-    assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === 'emp_2', 'emp_2 logs in cleanly with personal PIN (9988)');
+    const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: emp2Id, pin: '9988', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
+    assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === emp2Id, 'emp2 logs in cleanly with personal PIN (9988)');
 
     // Staff site progress photo upload (POST allowed, showcaseOnHome coerced false, DELETE blocked 403)
     const staffPhotoUpload = await makeRequest('POST', '/api/site-photos', {
@@ -512,14 +595,14 @@ async function runTestSuite() {
     const delFlatRes = await makeRequest('DELETE', `/api/flats/${newFlatRes.data.flat.id}`, null, { Authorization: `Bearer ${dirToken}` });
     assert(delFlatRes.statusCode === 200, 'DELETE /api/flats/:id removes test unit cleanly');
 
-    // Cleanup temporary self-attendance, photo & emp_2 custom PIN override
+    // Cleanup temporary self-attendance, photo & emp2 custom PIN override
     if (staffPhotoUpload.data?.photo?.id) {
       await makeRequest('DELETE', `/api/site-photos/${staffPhotoUpload.data.photo.id}`, null, { Authorization: `Bearer ${dirToken}` });
     }
     if (staffSelfGeo.data?.record?.id) {
       await makeRequest('DELETE', `/api/attendance/${staffSelfGeo.data.record.id}`, null, { Authorization: `Bearer ${dirToken}` });
     }
-    await makeRequest('PUT', '/api/employees/emp_2', { clearStaffPin: true }, { Authorization: `Bearer ${dirToken}` });
+    await makeRequest('PUT', `/api/employees/${emp2Id}`, { clearStaffPin: true }, { Authorization: `Bearer ${dirToken}` });
     await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${staffToken}` });
     if (emp2PersonalOk.data?.token) {
       await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${emp2PersonalOk.data.token}` });
@@ -542,10 +625,17 @@ async function runTestSuite() {
     console.log(`🎯 TEST RESULTS: ${passedTests} PASSED, ${failedTests} FAILED`);
     console.log('======================================================\n');
 
-    process.exit(failedTests > 0 ? 1 : 0);
+    process.exitCode = failedTests > 0 ? 1 : 0;
   } catch (err) {
     console.error('Fatal test error:', err);
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    try {
+      serverProc.kill('SIGTERM');
+    } catch (_) {}
+    try {
+      fs.rmSync(tempDataDir, { recursive: true, force: true });
+    } catch (_) {}
   }
 }
 
