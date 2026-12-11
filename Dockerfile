@@ -6,6 +6,8 @@ WORKDIR /app
 
 # Copy application files
 COPY package.json server.js ./
+COPY lib ./lib
+COPY scripts ./scripts
 COPY public ./public
 COPY data ./data
 
