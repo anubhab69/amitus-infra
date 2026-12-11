@@ -59,29 +59,22 @@
             </button>
           </div>
         </div>
-        <button class="office-contact-btn" onclick="openModal('modal-amitus-office')" title="Amitus Infra Office, Contact & Google Maps Directions">
-          📍 Shibnagar, Agartala • 📞 098631 77877
-        </button>
         <div id="header-ops-actions" style="display:none;align-items:center;gap:0.35rem;">
           <button class="btn btn-sm btn-accent" onclick="openWhatsAppReportModal()" title="9:00 PM Daily WhatsApp Operations Brief">
-            📲 Daily Brief <span class="badge" style="font-size:0.6rem;background:#000;color:#f59e0b;padding:1px 5px;margin-left:3px;border-radius:3px;">9 PM</span>
+            📲 Daily Brief
           </button>
-          <button class="btn btn-sm" onclick="openPresetsModal()" title="Common Construction Catalog (Q)">
-            ⭐ Catalog <span class="kbd">Q</span>
+          <button class="btn btn-sm" onclick="openPresetsModal()" title="Common Construction Catalog">
+            ⭐ Catalog
           </button>
-          <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-item')" title="Add Material (N)">
-            ➕ Material <span class="kbd">N</span>
+          <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-item')" title="Add Material">
+            ➕ Material
           </button>
         </div>
         <button class="btn btn-sm btn-outline" id="lang-toggle-btn" onclick="toggleLanguage()" style="font-weight:700;" title="Switch Bengali / English">
           🌐 বাংলা
         </button>
-        <button class="btn btn-sm btn-outline" id="pwa-install-btn" onclick="triggerPWAInstall()" style="display:none;background:rgba(245,158,11,0.15);border-color:var(--primary);color:var(--primary);font-weight:700;" title="Install Amitus Infra on Phone / Desktop">📲 Install App</button>
         <button class="btn btn-sm" id="theme-toggle-btn" title="Toggle Theme">
           🌙 Dark
-        </button>
-        <button class="btn btn-sm" onclick="openModal('modal-shortcuts-guide')" title="Shortcuts (?)">
-          ⌨️ <span class="kbd">?</span>
         </button>
       </div>
     </div>
@@ -868,164 +861,6 @@
   </div>
 
   <!-- ==================================================== -->
-  <!-- MODAL: Keyboard Shortcuts Guide -->
-  <!-- ==================================================== -->
-  <div class="modal-overlay" id="modal-shortcuts-guide">
-    <div class="modal-container">
-      <div class="modal-header">
-        <div class="modal-title">
-          <span>⌨️ Keyboard Shortcuts</span>
-        </div>
-        <button class="modal-close-btn" onclick="closeModal('modal-shortcuts-guide')">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="shortcut-guide-grid">
-          <div class="shortcut-guide-row">
-            <span>Add New Material</span>
-            <span class="kbd">N</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Register New Site Project</span>
-            <span class="kbd">P</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Open Common Catalog</span>
-            <span class="kbd">Q</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Inter-Site Stock Transfer</span>
-            <span class="kbd">T</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Quick Inward Delivery Challan</span>
-            <span class="kbd">I</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Issue / Consume On Site</span>
-            <span class="kbd">O</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Focus Global Search</span>
-            <span class="kbd">/</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Overview & Workforce</span>
-            <span class="kbd">1</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Sites & Staffing</span>
-            <span class="kbd">2</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Inventory Master</span>
-            <span class="kbd">3</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Operations & Multi-Pad</span>
-            <span class="kbd">4</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Delivery Log</span>
-            <span class="kbd">5</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to BOQ Statement</span>
-            <span class="kbd">6</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Switch to Workers & Payroll</span>
-            <span class="kbd">7</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Add Worker / Laborer</span>
-            <span class="kbd">W</span>
-          </div>
-          <div class="shortcut-guide-row">
-            <span>Close Active Modal</span>
-            <span class="kbd">Esc</span>
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-primary btn-sm" onclick="closeModal('modal-shortcuts-guide')">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================================================== -->
-  <!-- MODAL: Amitus Infra Registered Office & Contact -->
-  <!-- ==================================================== -->
-  <div class="modal-overlay" id="modal-amitus-office">
-    <div class="modal-container">
-      <div class="modal-header">
-        <div class="modal-title">
-          <span>🏢 Amitus Infra — Registered Office & Directions</span>
-        </div>
-        <button class="modal-close-btn" onclick="closeModal('modal-amitus-office')">✕</button>
-      </div>
-      <div class="modal-body" style="text-align:center;">
-        <div class="office-modal-logo">
-          <img src="logo.jpg" alt="Amitus Infra Logo">
-        </div>
-        <h2 style="font-size:1.4rem;font-weight:900;letter-spacing:0.04em;text-transform:uppercase;margin-top:0.25rem;">
-          AMITUS <span style="color:var(--primary);">INFRA</span>
-        </h2>
-        <p style="font-size:0.775rem;color:var(--text-muted);font-weight:700;letter-spacing:0.06em;margin-top:0.15rem;">
-          BUILDING HOME OF YOUR DREAM • SINCE 2001
-        </p>
-
-        <div class="office-info-grid" style="text-align:left;">
-          <div class="office-info-item">
-            <div class="office-info-icon">📍</div>
-            <div>
-              <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Office Address:</div>
-              <div style="font-size:0.85rem;font-weight:600;margin-top:0.2rem;color:var(--text-main);line-height:1.4;">
-                Amitus Infra<br>
-                Water Supply Road, Shibnagar, Dhaleswar<br>
-                Agartala, Tripura - 799001 / 799004
-              </div>
-            </div>
-          </div>
-
-          <div class="office-info-item">
-            <div class="office-info-icon">📞</div>
-            <div>
-              <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Phone / Direct WhatsApp:</div>
-              <div style="font-size:0.875rem;font-weight:700;margin-top:0.2rem;">
-                <a href="tel:09863177877" style="color:var(--primary);text-decoration:none;">098631 77877</a>
-                <span style="color:var(--text-muted);margin:0 0.35rem;">•</span>
-                <a href="https://wa.me/919863177877?text=Hi%20Amitus%20Infra,%20regarding%20construction%20project" target="_blank" style="color:var(--success);text-decoration:none;">WhatsApp Direct ↗</a>
-              </div>
-            </div>
-          </div>
-
-          <div class="office-info-item">
-            <div class="office-info-icon">✉️</div>
-            <div>
-              <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Official Email:</div>
-              <div style="font-size:0.85rem;font-weight:600;margin-top:0.2rem;">
-                <a href="mailto:amitusinfra2014@gmail.com" style="color:var(--text-main);text-decoration:none;">amitusinfra2014@gmail.com</a>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="office-action-btns">
-          <a href="https://www.google.com/maps/dir/Amitus+Infra,+Water+Supply+Rd,+Shibnagar,+Dhaleswar,+Agartala,+Tripura+799004/23.8298247,91.2917605/@23.8307982,91.2925526,455m/data=!3m2!1e3!4b1!4m8!4m7!1m5!1m1!1s0x3753f3d8c074ef9b:0x80169c98304c1552!2m2!1d91.2958744!2d23.8313774!1m0?entry=ttu&g_ep=EgoyMDI2MTExNy4wIKXMDSoASAFQAw%3D%3D" target="_blank" class="btn-directions">
-            🗺️ Google Maps Directions ↗
-          </a>
-          <a href="tel:09863177877" class="btn btn-secondary" style="display:flex;align-items:center;justify-content:center;gap:0.35rem;text-decoration:none;font-weight:700;">
-            📞 Call Office (098631 77877)
-          </a>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-primary btn-sm" onclick="closeModal('modal-amitus-office')">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================================================== -->
   <!-- MODAL: 9:00 PM WhatsApp Daily Operations Briefing -->
   <!-- ==================================================== -->
   <div class="modal-overlay" id="modal-whatsapp-report">
@@ -1413,14 +1248,21 @@
             <input type="text" id="photo-title" class="form-control" required placeholder="e.g. 3rd Floor Roof Slab Casting in Progress">
           </div>
 
-          <div class="form-grid">
-            <div class="form-group">
-              <label class="form-label">Photo Date <span class="req">*</span></label>
-              <input type="date" id="photo-date" class="form-control" required>
+          <div class="form-group">
+            <label class="form-label">Photo Date <span class="req">*</span></label>
+            <input type="date" id="photo-date" class="form-control" required>
+          </div>
+
+          <!-- Camera / Phone Gallery Direct Upload -->
+          <div style="background:var(--bg-subtle);padding:0.75rem;border-radius:var(--radius-sm);border:1px solid var(--border);margin-bottom:0.75rem;">
+            <label class="form-label">📷 Capture Site Photo / Upload from Device</label>
+            <input type="file" id="photo-file-input" class="form-control" accept="image/*" capture="environment" onchange="handleSitePhotoFileSelect(this)" style="margin-bottom:0.5rem;">
+            <div id="photo-upload-preview-wrap" style="display:none;margin-top:0.5rem;text-align:center;">
+              <img id="photo-upload-preview" alt="Selected site preview" style="max-height:160px;max-width:100%;border-radius:var(--radius-sm);border:1px solid var(--border);object-fit:cover;">
             </div>
-            <div class="form-group">
-              <label class="form-label">Image URL / Local File</label>
-              <input type="text" id="photo-image-url" class="form-control" placeholder="e.g. logo.jpg or image URL" value="logo.jpg">
+            <div style="margin-top:0.45rem;">
+              <label class="form-label" style="font-size:0.72rem;color:var(--text-muted);">Or Image URL (optional)</label>
+              <input type="text" id="photo-image-url" class="form-control form-control-sm" placeholder="Auto-filled on upload, or paste https:// image URL">
             </div>
           </div>
 
@@ -1429,7 +1271,7 @@
             <textarea id="photo-caption" class="form-control" rows="2" placeholder="e.g. M20 mix poured with needle vibrator. Steel rebar inspection cleared."></textarea>
           </div>
 
-          <div class="form-group" style="display:flex;align-items:center;gap:0.5rem;">
+          <div class="form-group" id="photo-showcase-home-group" style="display:flex;align-items:center;gap:0.5rem;">
             <input type="checkbox" id="photo-showcase-home" checked style="width:16px;height:16px;">
             <label for="photo-showcase-home" style="font-size:0.85rem;font-weight:600;color:var(--text-main);">Showcase on Public Home Page</label>
           </div>
@@ -1634,45 +1476,7 @@
   </div>
 
   <!-- ==================================================== -->
-  <!-- MODAL: PWA Install App Guide -->
-  <!-- ==================================================== -->
-  <div class="modal-overlay" id="modal-pwa-guide">
-    <div class="modal-container">
-      <div class="modal-header">
-        <div class="modal-title">
-          <span>📲 Install Amitus Infra App on Phone / Desktop</span>
-        </div>
-        <button class="modal-close-btn" onclick="closeModal('modal-pwa-guide')">✕</button>
-      </div>
-      <div class="modal-body" style="text-align:center;">
-        <div style="width:64px;height:64px;border-radius:14px;background:#000;border:2px solid var(--primary);margin:0 auto 1rem auto;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-          <img src="logo.jpg" alt="Amitus Infra" style="width:100%;height:100%;object-fit:contain;">
-        </div>
-        <h3 style="font-size:1.2rem;font-weight:800;color:var(--text-main);">Install Amitus Infra App</h3>
-        <p style="font-size:0.825rem;color:var(--text-muted);margin-top:0.35rem;line-height:1.5;">
-          Run Amitus Infra as a standalone native app on your phone with instant 1-tap launch, offline support, and full-screen workspace.
-        </p>
-
-        <div style="background:var(--bg-subtle);padding:1rem;border-radius:var(--radius-sm);border:1px solid var(--border);text-align:left;margin-top:1rem;font-size:0.825rem;">
-          <div style="font-weight:700;color:var(--primary);margin-bottom:0.4rem;">📱 Android (Chrome / Brave / Edge):</div>
-          <div>Tap the <strong>three dots (⋮)</strong> in your browser menu, then select <strong>"Add to Home screen"</strong> or <strong>"Install app"</strong>.</div>
-
-          <div style="font-weight:700;color:var(--primary);margin:0.85rem 0 0.4rem 0;">🍎 iPhone / iPad (Safari):</div>
-          <div>Tap the <strong>Share button (square with arrow ↑)</strong> at the bottom of Safari, scroll down and tap <strong>"Add to Home Screen"</strong>.</div>
-
-          <div style="font-weight:700;color:var(--primary);margin:0.85rem 0 0.4rem 0;">💻 Laptop / PC (Chrome / Edge):</div>
-          <div>Click the <strong>Install icon ⊕</strong> on the right side of the URL address bar.</div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-primary btn-sm" onclick="closeModal('modal-pwa-guide')">Got It</button>
-      </div>
-    </div>
-  </div>
-
-
-  <!-- ==================================================== -->
-  <!-- MODAL: Portal Authentication (Director & Supervisor) -->
+  <!-- MODAL: Portal Authentication (Owner, Supervisor & Staff) -->
   <!-- ==================================================== -->
   <div class="modal-overlay" id="modal-director-login">
     <div class="modal-container" style="max-width:440px;">

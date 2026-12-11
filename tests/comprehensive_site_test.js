@@ -471,7 +471,28 @@ async function runTestSuite() {
     const emp2PersonalOk = await makeRequest('POST', '/api/auth/login', { username: 'emp_2', pin: '9988', role: 'staff' }, { 'x-forwarded-for': '198.51.100.23' });
     assert(emp2PersonalOk.statusCode === 200 && emp2PersonalOk.data.employeeId === 'emp_2', 'emp_2 logs in cleanly with personal PIN (9988)');
 
-    // Cleanup temporary self-attendance test record & emp_2 custom PIN override
+    // Staff site progress photo upload (POST allowed, showcaseOnHome coerced false, DELETE blocked 403)
+    const staffPhotoUpload = await makeRequest('POST', '/api/site-photos', {
+      projectId: 'proj_horizon',
+      phase: 'Column & Frame RCC',
+      title: 'Staff Column Progress Photo Test',
+      imageUrl: 'logo.jpg',
+      showcaseOnHome: true
+    }, { Authorization: `Bearer ${staffToken}` });
+    assert(
+      staffPhotoUpload.statusCode === 201 &&
+      staffPhotoUpload.data.photo.uploadedBy === 'Vikram Malhotra' &&
+      staffPhotoUpload.data.photo.showcaseOnHome === false,
+      'Staff can upload site progress photo with uploadedBy tag and showcaseOnHome forced false'
+    );
+
+    const staffPhotoDeleteBlocked = await makeRequest('DELETE', `/api/site-photos/${staffPhotoUpload.data.photo.id}`, null, { Authorization: `Bearer ${staffToken}` });
+    assert(staffPhotoDeleteBlocked.statusCode === 403, 'Staff DELETE /api/site-photos/:id rejected with 403 Forbidden');
+
+    // Cleanup temporary self-attendance, photo & emp_2 custom PIN override
+    if (staffPhotoUpload.data?.photo?.id) {
+      await makeRequest('DELETE', `/api/site-photos/${staffPhotoUpload.data.photo.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    }
     if (staffSelfGeo.data?.record?.id) {
       await makeRequest('DELETE', `/api/attendance/${staffSelfGeo.data.record.id}`, null, { Authorization: `Bearer ${dirToken}` });
     }

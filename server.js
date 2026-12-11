@@ -1079,17 +1079,17 @@ const server = http.createServer(async (req, res) => {
         }
 
         // 2. Role-Based Access Control
-        // Staff self-attendance accounts are strictly confined to viewing/marking their own attendance ONLY.
+        // Staff accounts are strictly confined to self-only attendance AND uploading/viewing site progress photos.
         if (currentSession.role === 'staff') {
           const isAllowedForStaff = (
-            pathname === '/api/attendance' && (method === 'GET' || method === 'POST')
-          ) || (
-            pathname === '/api/attendance/geo-checkin' && method === 'POST'
+            (pathname === '/api/attendance' && (method === 'GET' || method === 'POST')) ||
+            (pathname === '/api/attendance/geo-checkin' && method === 'POST') ||
+            (pathname === '/api/site-photos' && (method === 'GET' || method === 'POST'))
           );
           if (!isAllowedForStaff) {
             return sendJson(res, 403, {
               success: false,
-              error: 'Staff accounts can only mark and view their own attendance.'
+              error: 'Staff accounts can only mark own attendance and upload site progress photos.'
             });
           }
         }
@@ -1513,7 +1513,7 @@ const server = http.createServer(async (req, res) => {
             siteExpenses: [],
             cashFlowEntries: [],
             attendance: ownAttendance,
-            sitePhotos: [],
+            sitePhotos: dbCache.sitePhotos || [],
             presets: [],
             stats: {
               activeSites: (dbCache.projects || []).length
@@ -2283,16 +2283,27 @@ const server = http.createServer(async (req, res) => {
         if (method === 'POST') {
           const body = await parseJsonBody(req);
           const proj = (dbCache.projects || []).find(p => p.id === body.projectId);
+          const rawImageUrl = String(body.imageUrl || '').trim();
+          const isSafeImage = !rawImageUrl ||
+            rawImageUrl.startsWith('data:image/') ||
+            rawImageUrl.startsWith('http://') ||
+            rawImageUrl.startsWith('https://') ||
+            !rawImageUrl.includes(':');
+          if (!isSafeImage) {
+            return sendJson(res, 400, { error: 'Invalid image format' });
+          }
           const newPhoto = {
             id: 'photo_' + crypto.randomBytes(4).toString('hex'),
-            projectId: body.projectId || 'proj_horizon',
+            projectId: body.projectId || (currentSession.projectId || 'proj_horizon'),
             projectName: proj ? proj.name : (body.projectName || 'Site Project'),
-            title: body.title || 'Site Construction Progress',
+            title: String(body.title || 'Site Construction Progress').trim(),
             phase: body.phase || (proj ? proj.constructionPhase : 'RCC Structure'),
             date: body.date || new Date().toISOString().slice(0, 10),
-            imageUrl: body.imageUrl || 'logo.jpg',
+            imageUrl: rawImageUrl || 'logo.jpg',
             caption: body.caption || '',
-            showcaseOnHome: body.showcaseOnHome !== false,
+            showcaseOnHome: currentSession.role === 'staff' ? false : (body.showcaseOnHome !== false),
+            uploadedBy: currentSession.user || currentSession.role,
+            uploadedByRole: currentSession.role,
             createdAt: new Date().toISOString()
           };
 

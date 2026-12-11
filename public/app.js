@@ -254,7 +254,7 @@ async function loadData() {
 
     if (!state.auth.isAuthenticated) {
       state.activeTab = 'home';
-    } else if (state.auth.role === 'staff' && !['home', 'daily-hazira'].includes(state.activeTab)) {
+    } else if (state.auth.role === 'staff' && !['home', 'daily-hazira', 'site-photos'].includes(state.activeTab)) {
       state.activeTab = 'daily-hazira';
     }
 
@@ -437,98 +437,11 @@ function setupEventListeners() {
   setupPriceCalcListeners();
 }
 
-// Keyboard shortcuts
+// Keyboard modal escape handler
 function setupKeyboardShortcuts() {
   window.addEventListener('keydown', (e) => {
-    const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
     if (e.key === 'Escape') {
       closeAllModals();
-      return;
-    }
-    if (isInput) return;
-
-    switch (e.key.toLowerCase()) {
-      case '0':
-      case 'h': switchTab('home'); break;
-      case '1': switchTab('dashboard'); break;
-      case '2': switchTab('projects'); break;
-      case '3': switchTab('inventory'); break;
-      case '4': switchTab('shortcuts'); break;
-      case '5': switchTab('transactions'); break;
-      case '6': switchTab('boq'); break;
-      case '7': switchTab('workforce-payroll'); break;
-      case 'w':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials to manage workforce', 'warning');
-          return;
-        }
-        openAddEmployeeModal();
-        break;
-      case 'n':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials to add material', 'warning');
-          return;
-        }
-        openModal('modal-add-item');
-        break;
-      case 'p':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials to add projects', 'warning');
-          return;
-        }
-        openModal('modal-add-project');
-        break;
-      case 'q':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials to access catalog', 'warning');
-          return;
-        }
-        openPresetsModal();
-        break;
-      case 't':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials for stock transfers', 'warning');
-          return;
-        }
-        openTransferModal();
-        break;
-      case 'i':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials for inward challans', 'warning');
-          return;
-        }
-        openInwardModal();
-        break;
-      case 'o':
-        e.preventDefault();
-        if (!state.auth || !state.auth.isAuthenticated) {
-          openDirectorLoginModal();
-          showToast('🔒 Please enter Director credentials for outward issue', 'warning');
-          return;
-        }
-        openOutwardModal();
-        break;
-      case '/':
-        e.preventDefault();
-        const search = document.getElementById('global-search-input');
-        if (search) search.focus();
-        break;
-      case '?':
-        e.preventDefault();
-        openModal('modal-shortcuts-guide');
-        break;
     }
   });
 }
@@ -541,8 +454,8 @@ function switchTab(tab) {
     showToast('🔒 Please enter credentials to unlock portal', 'warning');
     return;
   }
-  if (state.auth?.role === 'staff' && !['home', 'daily-hazira'].includes(tab)) {
-    showToast('🔒 Staff accounts can only view and mark their own attendance', 'warning');
+  if (state.auth?.role === 'staff' && !['home', 'daily-hazira', 'site-photos'].includes(tab)) {
+    showToast('🔒 Staff accounts can only mark own attendance and upload site progress photos', 'warning');
     return;
   }
   if (state.auth?.role === 'supervisor' && ['flat-booking', 'supplier-khata', 'boq', 'workforce-payroll', 'cash-flow'].includes(tab)) {
@@ -607,9 +520,6 @@ function renderActiveTab() {
       break;
     case 'stock-register':
       renderStockRegister(container);
-      break;
-    case 'shortcuts':
-      renderShortcutsCenter(container, filteredItems);
       break;
     case 'transactions':
       renderTransactions(container);
@@ -692,16 +602,16 @@ function renderDashboard(container, filteredItems) {
       </div>
       <div style="display:flex;gap:0.4rem;align-items:center;">
         <button class="btn btn-sm" onclick="openPresetsModal()">
-          ⭐ Common Catalog <span class="kbd">Q</span>
+          ⭐ Common Catalog
         </button>
         <button class="btn btn-sm" onclick="openInwardModal()">
-          📥 Receive Goods <span class="kbd">I</span>
+          📥 Receive Goods
         </button>
         <button class="btn btn-sm" onclick="openTransferModal()">
-          🔄 Site Transfer <span class="kbd">T</span>
+          🔄 Site Transfer
         </button>
         <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-item')">
-          ➕ New Material <span class="kbd">N</span>
+          ➕ New Material
         </button>
       </div>
     </div>
@@ -985,7 +895,7 @@ function renderProjects(container) {
         </p>
       </div>
       <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-project')">
-        ➕ New Site Project <span class="kbd">P</span>
+        ➕ New Site Project
       </button>
     </div>
 
@@ -1176,16 +1086,16 @@ function renderSiteDetail(container) {
 
       <div style="display:flex;gap:0.35rem;align-items:center;flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" onclick="openInwardModalForProject('${project.id}')">
-          📥 Receive Material <span class="kbd">I</span>
+          📥 Receive Material
         </button>
         <button class="btn btn-sm" onclick="openPresetsModalForProject('${project.id}')">
-          ⭐ 1-Click Catalog <span class="kbd">Q</span>
+          ⭐ 1-Click Catalog
         </button>
         <button class="btn btn-sm" onclick="openTransferModalForProject('${project.id}')">
-          🔄 Transfer Stock <span class="kbd">T</span>
+          🔄 Transfer Stock
         </button>
         <button class="btn btn-sm" onclick="openOutwardModalForProject('${project.id}')">
-          📤 Issue Material <span class="kbd">O</span>
+          📤 Issue Material
         </button>
         ${state.auth?.role === 'director' ? `
           <button class="btn btn-sm btn-secondary" onclick="openSiteExpenseModal('${project.id}')">
@@ -1729,10 +1639,10 @@ function renderInventoryTable(container, filteredItems) {
           </select>
 
           <button class="btn btn-sm" onclick="openPresetsModal()">
-            ⭐ Common Catalog <span class="kbd">Q</span>
+            ⭐ Common Catalog
           </button>
           <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-item')">
-            ➕ Add Material <span class="kbd">N</span>
+            ➕ Add Material
           </button>
           <button class="btn btn-sm" onclick="exportCSV('inventory')">
             Export CSV
@@ -1861,141 +1771,6 @@ function renderInventoryTable(container, filteredItems) {
   setupEventListeners();
 }
 
-// 5. Shortcuts & Operations Center Tab
-function renderShortcutsCenter(container, filteredItems) {
-  container.innerHTML = `
-    <div style="margin-bottom:1rem;">
-      <h2 style="font-size:1.15rem;font-weight:700;">Fast Workflows & Operations Pad</h2>
-      <p style="font-size:0.775rem;color:var(--text-muted);">
-        Rapid 1-tap workflows for daily material receiving, inter-site transfers, and consumption tracking.
-      </p>
-    </div>
-
-    <!-- Quick Operations Cards Grid -->
-    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:0.85rem;margin-bottom:1.25rem;">
-      <div class="content-card" style="cursor:pointer;" onclick="openPresetsModal()">
-        <div class="card-body">
-          <div style="font-size:1.5rem;margin-bottom:0.35rem;">⭐</div>
-          <h3 style="font-size:0.95rem;font-weight:700;">1-Click Construction Catalog</h3>
-          <p style="font-size:0.775rem;color:var(--text-muted);margin:0.25rem 0 0.65rem 0;">
-            25+ pre-loaded construction materials with Agartala market rates.
-          </p>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="btn btn-sm">Open Catalog</span>
-            <span class="kbd">Q</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="content-card" style="cursor:pointer;" onclick="openInwardModal()">
-        <div class="card-body">
-          <div style="font-size:1.5rem;margin-bottom:0.35rem;">📥</div>
-          <h3 style="font-size:0.95rem;font-weight:700;">Quick Inward Delivery Challan</h3>
-          <p style="font-size:0.775rem;color:var(--text-muted);margin:0.25rem 0 0.65rem 0;">
-            A delivery truck just arrived? Quickly record incoming stock with challan number and truck number.
-          </p>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="btn btn-sm">Receive Truckload</span>
-            <span class="kbd">I</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="content-card" style="cursor:pointer;" onclick="openTransferModal()">
-        <div class="card-body">
-          <div style="font-size:1.5rem;margin-bottom:0.35rem;">🔄</div>
-          <h3 style="font-size:0.95rem;font-weight:700;">Inter-Site Stock Transfer</h3>
-          <p style="font-size:0.775rem;color:var(--text-muted);margin:0.25rem 0 0.65rem 0;">
-            Move 100 bags of cement or 5 tons of steel from Central Yard to an active project in 2 clicks.
-          </p>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="btn btn-sm">Transfer Stock</span>
-            <span class="kbd">T</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="content-card" style="cursor:pointer;" onclick="openOutwardModal()">
-        <div class="card-body">
-          <div style="font-size:1.5rem;margin-bottom:0.35rem;">📤</div>
-          <h3 style="font-size:0.95rem;font-weight:700;">Issue / Consume On Site</h3>
-          <p style="font-size:0.775rem;color:var(--text-muted);margin:0.25rem 0 0.65rem 0;">
-            Deduct cement or steel consumed for today's slab casting or masonry work with one quick entry.
-          </p>
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="btn btn-sm">Issue Material</span>
-            <span class="kbd">O</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Rapid Stock Multi-Pad -->
-    <div class="content-card">
-      <div class="card-header">
-        <span class="card-title">⚡ 1-Click Fast Stock Increment Pad</span>
-      </div>
-      <div class="table-responsive">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Material</th>
-              <th>Site Project</th>
-              <th>Current Stock</th>
-              <th>Stock Value</th>
-              <th>Rapid Stock Increment Shortcuts</th>
-              <th>Quick Decrement</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${filteredItems.map(item => {
-              const proj = state.projects.find(p => p.id === item.projectId);
-              const totalVal = (Number(item.quantity) || 0) * getItemRate(item);
-              return `
-                <tr>
-                  <td>
-                    <div class="cell-bold">${item.name}</div>
-                    <div class="cell-sub">${item.category}</div>
-                  </td>
-                  <td>
-                    <span class="project-code-tag" style="cursor:pointer;" onclick="openSiteDetail('${item.projectId}')">${proj?.code || item.projectId}</span>
-                  </td>
-                  <td>
-                    <span class="badge ${item.quantity <= item.minStockAlert ? 'badge-warning' : 'badge-neutral'}">
-                      ${formatQty(item.quantity)} ${item.unit}
-                    </span>
-                  </td>
-                  <td>
-                    <div class="cell-bold">${formatCurrency(totalVal)}</div>
-                  </td>
-                  <td>
-                    <div style="display:flex;gap:0.3rem;">
-                      <button class="quick-delta-btn add" onclick="quickAdjustStock('${item.id}', 10)">+10</button>
-                      <button class="quick-delta-btn add" onclick="quickAdjustStock('${item.id}', 25)">+25</button>
-                      <button class="quick-delta-btn add" onclick="quickAdjustStock('${item.id}', 50)">+50</button>
-                      <button class="quick-delta-btn add" onclick="quickAdjustStock('${item.id}', 100)">+100</button>
-                      <button class="quick-delta-btn add" onclick="quickAdjustStock('${item.id}', 500)">+500</button>
-                    </div>
-                  </td>
-                  <td>
-                    <div style="display:flex;gap:0.3rem;">
-                      <button class="quick-delta-btn sub" onclick="quickAdjustStock('${item.id}', -10)">-10</button>
-                      <button class="quick-delta-btn sub" onclick="quickAdjustStock('${item.id}', -50)">-50</button>
-                      <button class="quick-delta-btn sub" onclick="quickAdjustStock('${item.id}', -100)">-100</button>
-                    </div>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-  `;
-}
-
-
 // 6. Transactions & Delivery Slips Tab
 function renderTransactions(container) {
   container.innerHTML = `
@@ -2008,7 +1783,7 @@ function renderTransactions(container) {
       </div>
       <div style="display:flex;gap:0.4rem;">
         <button class="btn btn-secondary btn-sm" onclick="openInwardModal()">
-          📥 Log Delivery <span class="kbd">I</span>
+          📥 Log Delivery
         </button>
         <button class="btn btn-sm" onclick="exportCSV('transactions')">
           Export Log CSV
@@ -3842,7 +3617,7 @@ function renderWorkforcePayroll(container) {
 
       <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
         <button class="btn btn-primary btn-sm" onclick="openAddEmployeeModal()">
-          ➕ Add Worker <span class="kbd">W</span>
+          ➕ Add Worker
         </button>
         <button class="btn btn-secondary btn-sm" onclick="openSalaryModal()">
           💰 Log Payout / Advance
@@ -5090,38 +4865,13 @@ function submitHomeInquiry(e) {
 
 
 // ====================================================
-// PWA INSTALLATION & SERVICE WORKER SETUP
+// SERVICE WORKER SETUP
 // ====================================================
-let deferredInstallPrompt = null;
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js')
-      .then(reg => console.log('PWA Service Worker registered:', reg.scope))
       .catch(err => console.log('SW registration error:', err));
   });
-}
-
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-  const btn = document.getElementById('pwa-install-btn');
-  if (btn) btn.style.display = 'inline-flex';
-});
-
-function triggerPWAInstall() {
-  if (deferredInstallPrompt) {
-    deferredInstallPrompt.prompt();
-    deferredInstallPrompt.userChoice.then((choiceResult) => {
-      if (choiceResult.outcome === 'accepted') {
-        showToast('Amitus Infra installed successfully!', 'success');
-      }
-      deferredInstallPrompt = null;
-      const btn = document.getElementById('pwa-install-btn');
-      if (btn) btn.style.display = 'none';
-    });
-  } else {
-    openModal('modal-pwa-guide');
-  }
 }
 
 // ====================================================
@@ -5815,6 +5565,7 @@ function renderStaffSelfAttendance(container) {
       <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
         <input type="date" id="hazira-date-input" value="${currentDate}" class="form-control form-control-sm" style="width:148px;" onchange="changeHaziraDate(this.value)">
         <button class="btn btn-sm" onclick="setHaziraToday()">📅 Today</button>
+        <button class="btn btn-sm btn-primary" onclick="openAddSitePhotoModal()">📸 Upload Site Progress Photo</button>
       </div>
     </div>
 
@@ -7073,7 +6824,8 @@ async function submitPayVendorBill(e) {
 // 5. LIVE SITE PHOTO PROGRESS GALLERY
 // ====================================================
 function renderSitePhotos(container) {
-  const targetSiteId = state.selectedProjectId;
+  const isStaff = state.auth?.role === 'staff';
+  const targetSiteId = state.photoFilterSite || state.selectedProjectId || 'all';
   let photos = state.sitePhotos || [];
   if (targetSiteId !== 'all') {
     photos = photos.filter(p => p.projectId === targetSiteId);
@@ -7086,17 +6838,29 @@ function renderSitePhotos(container) {
           📸 Live Construction Site Progress Gallery
         </h2>
         <p style="font-size:0.825rem;color:var(--text-muted);margin-top:2px;">
-          Document construction milestones, slab casting, shuttering, brickwork and finishing with photos tagged by site and phase.
+          Upload live camera or gallery progress photos tagged by construction site and civil phase.
         </p>
       </div>
 
-      <button class="btn btn-primary btn-sm" onclick="openModal('modal-add-site-photo')">
-        ➕ Upload Site Photo
-      </button>
+      <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+        <select class="form-control form-control-sm" style="width:200px;" onchange="state.photoFilterSite = this.value; renderActiveTab();">
+          <option value="all" ${targetSiteId === 'all' ? 'selected' : ''}>All Sites (${(state.sitePhotos || []).length})</option>
+          ${(state.projects || []).map(p => `
+            <option value="${p.id}" ${targetSiteId === p.id ? 'selected' : ''}>${p.code} — ${p.name}</option>
+          `).join('')}
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="openAddSitePhotoModal()">
+          📸 Upload Site Photo
+        </button>
+      </div>
     </div>
 
     <div class="photo-gallery-grid">
-      ${photos.map(p => `
+      ${photos.length === 0 ? `
+        <div class="content-card" style="grid-column:1/-1;padding:2rem;text-align:center;color:var(--text-muted);">
+          No site progress photos uploaded yet for this filter.
+        </div>
+      ` : photos.map(p => `
         <div class="photo-card">
           <div class="photo-img-wrap">
             <img src="${p.imageUrl || 'logo.jpg'}" alt="${p.title}">
@@ -7112,17 +6876,22 @@ function renderSitePhotos(container) {
                 ${p.title}
               </h4>
               <p style="font-size:0.775rem;color:var(--text-muted);line-height:1.4;">
-                ${p.caption || 'Structural civil inspection cleared.'}
+                ${p.caption || 'Site construction progress update.'}
               </p>
             </div>
 
-            <div style="margin-top:0.85rem;padding-top:0.6rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
-              <span class="badge" style="background:var(--bg-subtle);font-size:0.65rem;color:var(--text-muted);">
-                ${p.showcaseOnHome ? '🌟 Showcase on Home' : 'Site Internal'}
-              </span>
-              <button class="btn btn-xs" style="color:var(--danger);" onclick="deleteSitePhoto('${p.id}')">
-                🗑️
-              </button>
+            <div style="margin-top:0.85rem;padding-top:0.6rem;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+              <div style="display:flex;gap:0.35rem;align-items:center;flex-wrap:wrap;">
+                <span class="badge" style="background:var(--bg-subtle);font-size:0.65rem;color:var(--text-muted);">
+                  ${p.showcaseOnHome ? '🌟 Showcase on Home' : 'Site Internal'}
+                </span>
+                ${p.uploadedBy ? `<span style="font-size:0.68rem;color:var(--text-muted);">👤 ${p.uploadedBy}</span>` : ''}
+              </div>
+              ${!isStaff ? `
+                <button class="btn btn-xs" style="color:var(--danger);" onclick="deleteSitePhoto('${p.id}')" title="Delete Photo">
+                  🗑️
+                </button>
+              ` : ''}
             </div>
           </div>
         </div>
@@ -7131,6 +6900,83 @@ function renderSitePhotos(container) {
   `;
 }
 
+function openAddSitePhotoModal() {
+  updateHeaderSelectors();
+  const isStaff = state.auth?.role === 'staff';
+  const form = document.getElementById('form-add-site-photo');
+  if (form) form.reset();
+
+  const dateEl = document.getElementById('photo-date');
+  if (dateEl) dateEl.value = new Date().toISOString().slice(0, 10);
+
+  const previewWrap = document.getElementById('photo-upload-preview-wrap');
+  const previewImg = document.getElementById('photo-upload-preview');
+  const urlInput = document.getElementById('photo-image-url');
+  if (previewWrap) previewWrap.style.display = 'none';
+  if (previewImg) previewImg.src = '';
+  if (urlInput) urlInput.value = '';
+
+  const projSel = document.getElementById('photo-project-id');
+  if (projSel) {
+    if (isStaff && state.employees?.[0]?.assignedProjectId) {
+      projSel.value = state.employees[0].assignedProjectId;
+    } else if (state.selectedProjectId && state.selectedProjectId !== 'all') {
+      projSel.value = state.selectedProjectId;
+    }
+  }
+
+  const showcaseGroup = document.getElementById('photo-showcase-home-group');
+  const showcaseChk = document.getElementById('photo-showcase-home');
+  if (showcaseGroup) showcaseGroup.style.display = isStaff ? 'none' : 'flex';
+  if (showcaseChk) showcaseChk.checked = !isStaff;
+
+  openModal('modal-add-site-photo');
+}
+
+function compressSitePhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1200;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+          else { w = Math.round((w * maxDim) / h); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = () => reject(new Error('Could not decode selected image file'));
+      img.src = ev.target.result;
+    };
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function handleSitePhotoFileSelect(input) {
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await compressSitePhotoFile(file);
+    const urlInput = document.getElementById('photo-image-url');
+    const previewWrap = document.getElementById('photo-upload-preview-wrap');
+    const previewImg = document.getElementById('photo-upload-preview');
+    if (urlInput) urlInput.value = dataUrl;
+    if (previewImg) previewImg.src = dataUrl;
+    if (previewWrap) previewWrap.style.display = 'block';
+    showToast('Photo compressed & ready to upload!', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
 
 async function submitAddSitePhoto(e) {
   e.preventDefault();
@@ -7140,7 +6986,9 @@ async function submitAddSitePhoto(e) {
   const date = document.getElementById('photo-date').value || new Date().toISOString().slice(0, 10);
   const imageUrl = document.getElementById('photo-image-url').value.trim() || 'logo.jpg';
   const caption = document.getElementById('photo-caption').value.trim();
-  const showcaseOnHome = document.getElementById('photo-showcase-home').checked;
+  const showcaseOnHome = state.auth?.role === 'staff'
+    ? false
+    : Boolean(document.getElementById('photo-showcase-home')?.checked);
 
   try {
     const res = await apiFetch('/api/site-photos', {
@@ -7148,10 +6996,11 @@ async function submitAddSitePhoto(e) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ projectId, phase, title, date, imageUrl, caption, showcaseOnHome })
     });
-    if (!res.ok) throw new Error('Failed to save photo');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Failed to save photo');
     closeModal('modal-add-site-photo');
-    showToast('Photo added to progress gallery!', 'success');
-    loadData();
+    showToast('Site progress photo uploaded!', 'success');
+    await loadData();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -7256,7 +7105,8 @@ function getDynamicNavItems() {
   if (role === 'staff') {
     return [
       { id: 'home', label: dict.homeShowcase, group: 'Self Service' },
-      { id: 'daily-hazira', label: dict.myAttendance, group: 'Self Service' }
+      { id: 'daily-hazira', label: dict.myAttendance, group: 'Self Service' },
+      { id: 'site-photos', label: dict.siteProgress, counter: (state.sitePhotos || []).length, group: 'Self Service' }
     ];
   }
 
@@ -7284,10 +7134,9 @@ function getDynamicNavItems() {
   items.push(
     { id: 'inventory', label: dict.invMaster, counter: (state.inventory || []).length, alertCount: lowStockCount, group: 'Materials' },
     { id: 'stock-register', label: dict.stockRegister, group: 'Materials' },
-    { id: 'shortcuts', label: dict.opsMultiPad, group: 'Materials' },
     { id: 'transactions', label: dict.deliveryLog, group: 'Materials' },
     { id: 'civil-estimator', label: dict.civilEstimator, group: 'Engineering' },
-    { id: 'site-photos', label: dict.siteProgress, group: 'Engineering' },
+    { id: 'site-photos', label: dict.siteProgress, counter: (state.sitePhotos || []).length, group: 'Engineering' },
     { id: 'daily-hazira', label: dict.dailyHazira, counter: presentToday, group: 'Workforce' },
     { id: 'boq', label: dict.boqStatement, directorOnly: true, group: 'Commercial' },
     { id: 'cash-flow', label: dict.cashFlow, directorOnly: true, group: 'Commercial' },
