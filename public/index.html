@@ -54,6 +54,9 @@
             <button class="btn btn-xs btn-outline" id="header-change-cred-btn" onclick="openChangeCredentialsModal()" title="Customize Credentials, PINs & Google Login">
               🔑 Change PIN / Pass
             </button>
+            <button class="btn btn-xs btn-outline" id="header-system-cloud-btn" onclick="openSystemCloudModal()" title="Cloud Database, Automated Backups & Custom Domain" style="display:none;">
+              💾 Backups &amp; Cloud
+            </button>
             <button class="btn btn-xs btn-outline" onclick="directorLogout()" title="Lock Management Portal">
               🚪 Logout
             </button>
@@ -1724,6 +1727,21 @@
           <button type="submit" class="btn btn-primary btn-sm">💾 Update All Credentials & PINs</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
+  <!-- MODAL: Cloud DB, Automated Backups & Custom Domain -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-system-cloud">
+    <div class="modal-container modal-lg">
+      <div class="modal-header">
+        <div class="modal-title">💾 Backups, Cloud Database &amp; Custom Domain</div>
+        <button class="modal-close" onclick="closeModal('modal-system-cloud')">&times;</button>
+      </div>
+      <div class="modal-body" id="system-cloud-modal-body" style="padding:1.25rem;">
+        <div style="text-align:center;padding:2rem;color:var(--text-muted);">Loading system status...</div>
+      </div>
     </div>
   </div>
 

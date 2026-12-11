@@ -7334,6 +7334,10 @@ function updateAuthHeaderUi() {
       if (changeCredBtn) {
         changeCredBtn.style.display = (role === 'director') ? 'inline-flex' : 'none';
       }
+      const sysCloudBtn = document.getElementById('header-system-cloud-btn');
+      if (sysCloudBtn) {
+        sysCloudBtn.style.display = (role === 'director') ? 'inline-flex' : 'none';
+      }
     }
     if (opsActions) opsActions.style.display = (role === 'staff') ? 'none' : 'inline-flex';
     if (siteSelector) siteSelector.style.display = (role === 'staff') ? 'none' : 'flex';
@@ -7651,5 +7655,349 @@ async function submitChangeCredentials(e) {
     await loadData();
   } catch (err) {
     showToast(err.message, 'error');
+  }
+}
+
+// ====================================================
+// SYSTEM: CLOUD DB, AUTOMATED BACKUPS & CUSTOM DOMAIN
+// ====================================================
+let activeSystemTab = 'backups';
+let cachedSystemStatus = null;
+
+async function openSystemCloudModal(tab = activeSystemTab || 'backups') {
+  activeSystemTab = tab;
+  openModal('modal-system-cloud');
+  await refreshSystemCloudModal();
+}
+
+function switchSystemCloudTab(tab) {
+  activeSystemTab = tab;
+  renderSystemCloudModalBody();
+}
+
+async function refreshSystemCloudModal() {
+  const body = document.getElementById('system-cloud-modal-body');
+  if (body && !cachedSystemStatus) {
+    body.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-muted);">Loading storage &amp; backup status...</div>`;
+  }
+  try {
+    const res = await apiFetch('/api/system/status');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load system status');
+    cachedSystemStatus = data;
+    renderSystemCloudModalBody();
+  } catch (err) {
+    if (body) {
+      body.innerHTML = `<div style="padding:1.25rem;color:var(--danger);font-weight:700;">Error: ${err.message}</div>`;
+    }
+  }
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderSystemCloudModalBody() {
+  const body = document.getElementById('system-cloud-modal-body');
+  if (!body || !cachedSystemStatus) return;
+
+  const st = cachedSystemStatus.storage || {};
+  const backups = cachedSystemStatus.backups || [];
+  const dom = cachedSystemStatus.domain || {};
+  const modeColor = st.mode === 'supabase' ? 'var(--success)' : (st.mode === 'persistent_disk' ? 'var(--primary)' : 'var(--warning)');
+
+  const tabsHtml = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem;padding-bottom:0.75rem;border-bottom:1px solid var(--border);">
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+        <button class="btn btn-xs ${activeSystemTab === 'backups' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('backups')">
+          💾 Backups (${backups.length})
+        </button>
+        <button class="btn btn-xs ${activeSystemTab === 'cloud' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('cloud')">
+          ☁️ Cloud Database
+        </button>
+        <button class="btn btn-xs ${activeSystemTab === 'domain' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('domain')">
+          🌐 Custom Domain &amp; HTTPS
+        </button>
+      </div>
+      <span style="font-size:0.75rem;font-weight:700;padding:0.25rem 0.6rem;border-radius:999px;border:1px solid ${modeColor};color:${modeColor};">
+        ${st.mode === 'supabase' ? '☁️ Supabase PostgreSQL' : (st.mode === 'persistent_disk' ? '💽 Persistent Disk' : '📁 Local JSON Mirror')}
+      </span>
+    </div>
+  `;
+
+  if (activeSystemTab === 'backups') {
+    body.innerHTML = `
+      ${tabsHtml}
+      <div class="content-card" style="padding:0.9rem;margin-bottom:1rem;background:var(--bg-subtle);border:1px solid var(--border);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;">
+          <div>
+            <div style="font-weight:800;font-size:0.9rem;">Automated Backup Schedule Active</div>
+            <div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">
+              Runs automatically on startup, daily at <strong>02:00 AM &amp; 09:05 PM IST</strong>, and creates pre-edit hourly safety points (keeps last 30 local + 7 cloud daily snapshots).
+            </div>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-primary" onclick="createManualBackupSnapshot()">📸 Snapshot Now</button>
+            <button class="btn btn-sm btn-outline" onclick="downloadLiveBackupJson()">⬇ Download JSON</button>
+            <label class="btn btn-sm btn-outline" style="cursor:pointer;margin:0;">
+              📤 Restore JSON
+              <input type="file" accept=".json,application/json" style="display:none;" onchange="handleRestoreFileUpload(this)">
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div style="max-height:330px;overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm);">
+        <table class="data-table" style="font-size:0.78rem;">
+          <thead>
+            <tr>
+              <th>Snapshot Timestamp</th>
+              <th>Trigger</th>
+              <th>Summary Counts</th>
+              <th>Size</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${backups.length === 0 ? `
+              <tr><td colspan="5" style="text-align:center;padding:1.5rem;color:var(--text-muted);">No backup snapshots recorded yet. Click "Snapshot Now" above.</td></tr>
+            ` : backups.map(b => {
+              const c = b.counts || {};
+              return `
+                <tr>
+                  <td>
+                    <div style="font-weight:700;">${new Date(b.createdAt).toLocaleString('en-IN')}</div>
+                    <div style="font-size:0.68rem;color:var(--text-muted);font-family:monospace;">${b.filename}</div>
+                  </td>
+                  <td><span class="badge" style="font-size:0.68rem;">${b.reason || 'auto'}</span></td>
+                  <td style="font-size:0.72rem;color:var(--text-muted);">
+                    Sites: <strong>${c.projects ?? 0}</strong> • Stock: <strong>${c.inventory ?? 0}</strong> • Staff: <strong>${c.employees ?? 0}</strong> • Flats: <strong>${c.flats ?? 0}</strong>
+                  </td>
+                  <td>${formatFileSize(b.sizeBytes)}</td>
+                  <td style="text-align:right;white-space:nowrap;">
+                    <button class="btn btn-xs btn-outline" onclick="downloadSnapshotFile('${b.filename}')">⬇</button>
+                    <button class="btn btn-xs btn-primary" onclick="restoreFromSnapshot('${b.filename}')">↩ Restore</button>
+                    <button class="btn btn-xs btn-outline" style="color:var(--danger);" onclick="deleteSnapshotFile('${b.filename}')">🗑</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    return;
+  }
+
+  if (activeSystemTab === 'cloud') {
+    body.innerHTML = `
+      ${tabsHtml}
+      <div class="content-card" style="padding:1rem;margin-bottom:1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
+          <div>
+            <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Active Storage Backend</div>
+            <div style="font-size:1.15rem;font-weight:800;margin-top:0.15rem;color:${modeColor};">${st.label || 'Local JSON'}</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-top:0.25rem;">
+              ${st.supabaseConfigured
+                ? `Connected Host: <code>${st.supabaseUrlHost}</code> • Last Cloud Sync: ${st.lastCloudSyncAt ? new Date(st.lastCloudSyncAt).toLocaleString('en-IN') : 'Pending'}`
+                : 'Currently storing data locally on disk. Add <code>SUPABASE_URL</code> &amp; <code>SUPABASE_SERVICE_ROLE_KEY</code> on Render for 100% permanent Cloud PostgreSQL persistence.'}
+            </div>
+            ${st.lastCloudError ? `<div style="font-size:0.75rem;color:var(--danger);margin-top:0.35rem;">Last Sync Warning: ${st.lastCloudError}</div>` : ''}
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="triggerCloudSyncNow()">🔄 Sync to Cloud Now</button>
+        </div>
+      </div>
+
+      <div class="content-card" style="padding:1rem;background:var(--bg-subtle);">
+        <h4 style="margin:0 0 0.5rem 0;font-size:0.9rem;">Supabase Zero-Cost Cloud DB Setup (3 Steps)</h4>
+        <ol style="margin:0;padding-left:1.25rem;font-size:0.8rem;line-height:1.65;color:var(--text-main);">
+          <li>Create a free project on <strong>supabase.com</strong> and run <code>scripts/supabase_schema.sql</code> inside <strong>SQL Editor</strong>.</li>
+          <li>Copy your Project URL &amp; Service Role Key from <strong>Project Settings → API</strong>.</li>
+          <li>In Render Dashboard → <strong>Environment</strong>, set:
+            <div style="margin:0.35rem 0;padding:0.5rem;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;font-family:monospace;font-size:0.74rem;">
+              SUPABASE_URL=https://your-project-id.supabase.co<br>
+              SUPABASE_SERVICE_ROLE_KEY=eyJ...
+            </div>
+            On next deploy, the server automatically seeds &amp; syncs every change to Cloud PostgreSQL.
+          </li>
+        </ol>
+      </div>
+    `;
+    return;
+  }
+
+  // Custom Domain Tab
+  const previewDomain = dom.canonicalHost || 'portal.amitusinfra.com';
+  body.innerHTML = `
+    ${tabsHtml}
+    <div class="content-card" style="padding:1rem;margin-bottom:1rem;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:0.75rem;">
+        <div>
+          <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Current Active URL</div>
+          <div style="font-weight:800;font-size:0.92rem;margin-top:0.2rem;color:var(--primary);">${window.location.origin}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Configured Canonical Domain</div>
+          <div style="font-weight:800;font-size:0.92rem;margin-top:0.2rem;">${dom.canonicalHost ? `https://${dom.canonicalHost}` : 'Not Locked Yet (Any Host)'}</div>
+        </div>
+        <div>
+          <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Healthcheck Endpoint</div>
+          <div style="font-weight:700;font-size:0.85rem;margin-top:0.2rem;"><code>/api/health</code> (HTTPS SSL Ready)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="content-card" style="padding:1rem;background:var(--bg-subtle);">
+      <h4 style="margin:0 0 0.5rem 0;font-size:0.9rem;">DNS &amp; HTTPS Setup for Custom Domain (e.g. ${previewDomain})</h4>
+      <table class="data-table" style="font-size:0.76rem;margin-bottom:0.85rem;">
+        <thead>
+          <tr><th>Record Type</th><th>Host / Name</th><th>Target / Value</th><th>Use Case</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>CNAME</strong></td>
+            <td><code>portal</code> (or <code>www</code>)</td>
+            <td><code>amitus-infra.onrender.com</code></td>
+            <td>Recommended subdomain (e.g. <code>portal.amitusinfra.com</code>)</td>
+          </tr>
+          <tr>
+            <td><strong>A</strong></td>
+            <td><code>@</code> (Root)</td>
+            <td><code>216.24.57.1</code></td>
+            <td>Root domain (<code>amitusinfra.com</code>)</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="font-size:0.78rem;line-height:1.55;color:var(--text-muted);">
+        <strong>Steps:</strong> 1) Add domain in Render Dashboard → <strong>Settings → Custom Domains</strong>. 2) Add the DNS record above in GoDaddy / Namecheap / Cloudflare (turn Cloudflare proxy off or use SSL Full Strict). 3) Once Render issues free Let's Encrypt HTTPS, optionally set <code>PORTAL_ORIGIN=https://${previewDomain}</code> and <code>CANONICAL_HOST=${previewDomain}</code> in Render Env. Also add the custom domain to Google Cloud Console Authorized Origins if using Google Sign-In.
+      </div>
+    </div>
+  `;
+}
+
+async function createManualBackupSnapshot() {
+  try {
+    const res = await apiFetch('/api/backups/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'manual' })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Backup creation failed');
+    showToast(data.message || 'Backup snapshot created!', 'success');
+    await refreshSystemCloudModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function downloadLiveBackupJson() {
+  try {
+    const res = await apiFetch('/api/backup');
+    if (!res.ok) throw new Error('Failed to export backup');
+    const blob = await res.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = `amitus_infra_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(downloadUrl);
+    showToast('Downloaded full database JSON backup!', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function downloadSnapshotFile(filename) {
+  try {
+    const res = await apiFetch(`/api/backups/download/${encodeURIComponent(filename)}`);
+    if (!res.ok) throw new Error('Failed to download snapshot');
+    const blob = await res.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(downloadUrl);
+    showToast(`Downloaded ${filename}`, 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function restoreFromSnapshot(filename) {
+  if (!confirm(`Restore database to snapshot "${filename}"? A pre-restore safety snapshot of current data will be saved automatically first.`)) return;
+  try {
+    const res = await apiFetch('/api/backups/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshotFilename: filename })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Restore failed');
+    showToast(data.message || 'Database restored!', 'success');
+    await loadData();
+    await refreshSystemCloudModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleRestoreFileUpload(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!confirm(`Restore database from uploaded file "${file.name}"? A pre-restore safety backup will be kept automatically.`)) {
+      inputEl.value = '';
+      return;
+    }
+    const res = await apiFetch('/api/backups/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: parsed })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Restore failed');
+    showToast(data.message || 'Database restored from file!', 'success');
+    inputEl.value = '';
+    await loadData();
+    await refreshSystemCloudModal();
+  } catch (err) {
+    inputEl.value = '';
+    showToast(err.message || 'Invalid JSON backup file', 'error');
+  }
+}
+
+async function deleteSnapshotFile(filename) {
+  if (!confirm(`Delete backup snapshot "${filename}"?`)) return;
+  try {
+    const res = await apiFetch(`/api/backups/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Delete failed');
+    showToast('Snapshot deleted', 'info');
+    await refreshSystemCloudModal();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function triggerCloudSyncNow() {
+  try {
+    const res = await apiFetch('/api/system/cloud-sync', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Cloud sync not configured');
+    showToast('Synced live database & sessions to Supabase Cloud PostgreSQL!', 'success');
+    await refreshSystemCloudModal();
+  } catch (err) {
+    showToast(err.message, 'warning');
   }
 }

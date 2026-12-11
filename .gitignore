@@ -1,6 +1,9 @@
 node_modules/
 .DS_Store
 *.log
+*.tmp
 data/daily_reports/
 data/sessions.json
+data/backups/
+backups/
 .env

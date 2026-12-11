@@ -697,9 +697,113 @@ async function runTestSuite() {
     assert(briefHist.statusCode === 200 && Array.isArray(briefHist.data.history) && briefHist.data.history.length > 0, 'GET /api/daily-report/history returns saved daily brief snapshots');
 
     // ----------------------------------------------------
-    // TEST 13: Session Logout & Invalidation
+    // TEST 13: Healthcheck, Automated Backups, Cloud DB Sync & Custom Domain
     // ----------------------------------------------------
-    console.log('\n13. Testing Session Invalidation (Logout)...');
+    console.log('\n13. Testing Healthcheck, Automated Backups, Cloud Sync & Domain Status...');
+    const healthRes = await makeRequest('GET', '/api/health');
+    assert(healthRes.statusCode === 200 && healthRes.data.status === 'ok' && Boolean(healthRes.data.storageMode), 'Public GET /api/health returns HTTP 200 & storageMode');
+
+    const unauthBackups = await makeRequest('GET', '/api/backups');
+    assert(unauthBackups.statusCode === 401, 'Unauthenticated GET /api/backups blocked with 401');
+
+    const supBackupsBlocked = await makeRequest('GET', '/api/backups', null, { Authorization: `Bearer ${supToken}` });
+    assert(supBackupsBlocked.statusCode === 403, 'Supervisor GET /api/backups rejected with 403 Forbidden');
+
+    const supSysBlocked = await makeRequest('GET', '/api/system/status', null, { Authorization: `Bearer ${supToken}` });
+    assert(supSysBlocked.statusCode === 403, 'Supervisor GET /api/system/status rejected with 403 Forbidden');
+
+    const sysStatus = await makeRequest('GET', '/api/system/status', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      sysStatus.statusCode === 200 &&
+      sysStatus.data.storage.mode === 'persistent_disk' &&
+      Array.isArray(sysStatus.data.backups) &&
+      sysStatus.data.backups.length >= 1 &&
+      Boolean(sysStatus.data.domain.activeOrigin),
+      'Director GET /api/system/status reports persistent_disk mode, startup auto-backup & active domain'
+    );
+
+    const createSnap = await makeRequest('POST', '/api/backups/create', { label: 'reg-snap' }, { Authorization: `Bearer ${dirToken}` });
+    assert(createSnap.statusCode === 201 && Boolean(createSnap.data.snapshot.filename), 'Director POST /api/backups/create generates rolling backup snapshot');
+    const snapFilename = createSnap.data.snapshot.filename;
+
+    const dlSnap = await makeRequest('GET', `/api/backups/download/${snapFilename}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(dlSnap.statusCode === 200 && dlSnap.data.settings.auth.pin === undefined && dlSnap.data.settings.auth.password === undefined, 'Snapshot download returns redacted JSON without auth secrets');
+
+    const travBlocked = await makeRequest('GET', '/api/backups/download/..%2Finventory_db.json', null, { Authorization: `Bearer ${dirToken}` });
+    assert(travBlocked.statusCode === 404, 'Path traversal attempt on backup download rejected cleanly with 404');
+
+    const restoreSnap = await makeRequest('POST', '/api/backups/restore', { snapshotFilename: snapFilename }, { Authorization: `Bearer ${dirToken}` });
+    assert(restoreSnap.statusCode === 200 && restoreSnap.data.success === true, 'Director POST /api/backups/restore restores snapshot safely');
+
+    const delSnap = await makeRequest('DELETE', `/api/backups/${snapFilename}`, null, { Authorization: `Bearer ${dirToken}` });
+    assert(delSnap.statusCode === 200, 'Director DELETE /api/backups/:filename removes snapshot cleanly');
+
+    // Mock HTTP Supabase Cloud Engine End-to-End Sync Check
+    const mockCloudRows = new Map();
+    const mockSupabaseServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', c => { body += c; });
+      req.on('end', () => {
+        if (req.url.startsWith('/rest/v1/amitus_kv_store') && req.method === 'GET') {
+          if (req.url.includes('id=eq.inventory_db')) {
+            const row = mockCloudRows.get('inventory_db');
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(row ? [row] : []));
+          }
+          if (req.url.includes('id=eq.sessions')) {
+            const row = mockCloudRows.get('sessions');
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(row ? [row] : []));
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify(Array.from(mockCloudRows.values())));
+        }
+        if (req.url.startsWith('/rest/v1/amitus_kv_store') && req.method === 'POST') {
+          const parsed = JSON.parse(body);
+          mockCloudRows.set(parsed.id, parsed);
+          res.writeHead(201);
+          return res.end();
+        }
+        res.writeHead(404);
+        res.end();
+      });
+    });
+
+    await new Promise(resolve => mockSupabaseServer.listen(0, '127.0.0.1', resolve));
+    const mockPort = mockSupabaseServer.address().port;
+    const prevSupUrl = process.env.SUPABASE_URL;
+    const prevSupKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      process.env.SUPABASE_URL = `http://127.0.0.1:${mockPort}`;
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'mock-service-role-key';
+      const { createStorageEngine } = require('../lib/cloudStorage');
+      const cloudTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'amitus-cloud-test-'));
+      const testStorage = createStorageEngine({
+        dataDir: cloudTempDir,
+        seedDir: path.join(rootDir, 'data'),
+        dbFile: path.join(cloudTempDir, 'inventory_db.json'),
+        presetsFile: path.join(cloudTempDir, 'presets.json'),
+        sessionsFile: path.join(cloudTempDir, 'sessions.json')
+      });
+      assert(testStorage.getStatus().mode === 'supabase', 'Cloud storage engine detects Supabase mode when credentials set');
+
+      const seedResult = await testStorage.hydrateFromCloud({ projects: [{ id: 'p1', name: 'Cloud Test Site' }], inventory: [] }, {});
+      assert(seedResult.seeded === true && mockCloudRows.has('inventory_db'), 'hydrateFromCloud seeds empty Supabase table on initial boot');
+
+      await testStorage.upsertRecord('inventory_db', { projects: [{ id: 'p_remote', name: 'Synced Cloud Site' }], inventory: [] });
+      const pullResult = await testStorage.hydrateFromCloud(null, null);
+      assert(pullResult.db && pullResult.db.projects[0].id === 'p_remote', 'hydrateFromCloud restores remote Supabase database cleanly');
+      fs.rmSync(cloudTempDir, { recursive: true, force: true });
+    } finally {
+      if (prevSupUrl === undefined) delete process.env.SUPABASE_URL; else process.env.SUPABASE_URL = prevSupUrl;
+      if (prevSupKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY; else process.env.SUPABASE_SERVICE_ROLE_KEY = prevSupKey;
+      mockSupabaseServer.close();
+    }
+
+    // ----------------------------------------------------
+    // TEST 14: Session Logout & Invalidation
+    // ----------------------------------------------------
+    console.log('\n14. Testing Session Invalidation (Logout)...');
     const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 

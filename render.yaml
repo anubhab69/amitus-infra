@@ -3,6 +3,7 @@ services:
     name: amitus-infra
     env: node
     plan: free
+    healthCheckPath: /api/health
     buildCommand: ""
     startCommand: node server.js
     envVars:
@@ -10,3 +11,16 @@ services:
         value: 3000
       - key: NODE_ENV
         value: production
+      # Option A (Zero-Cost Permanent Cloud DB via Supabase):
+      # Add these two secrets in Render Dashboard -> Environment:
+      # - key: SUPABASE_URL
+      #   sync: false
+      # - key: SUPABASE_SERVICE_ROLE_KEY
+      #   sync: false
+      # Custom Domain Origin (once DNS + SSL are verified):
+      # - key: PORTAL_ORIGIN
+      #   value: https://portal.amitusinfra.com
+      # - key: CANONICAL_HOST
+      #   value: portal.amitusinfra.com
+      # - key: REDIRECT_TO_CANONICAL
+      #   value: "false"

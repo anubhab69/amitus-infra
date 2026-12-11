@@ -7,35 +7,70 @@ const fs = require('fs');
 const path = require('path');
 const url = require('url');
 const crypto = require('crypto');
+const { createStorageEngine } = require('./lib/cloudStorage');
+const { createBackupManager, sanitizeBackupPayload } = require('./lib/backupManager');
 
 const PORT = process.env.PORT || 3000;
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const SEED_DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR || SEED_DATA_DIR;
 const DB_FILE = path.join(DATA_DIR, 'inventory_db.json');
 const PRESETS_FILE = path.join(DATA_DIR, 'presets.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
+const storage = createStorageEngine({
+  dataDir: DATA_DIR,
+  seedDir: SEED_DATA_DIR,
+  dbFile: DB_FILE,
+  presetsFile: PRESETS_FILE,
+  sessionsFile: SESSIONS_FILE
+});
+storage.bootstrapDataDir();
 
 let dbCache = null;
 let presetsCache = null;
+
+const backupManager = createBackupManager({
+  dataDir: DATA_DIR,
+  storage,
+  sanitizeEmployeeFn: (emp) => sanitizeEmployeeForDirector(emp),
+  getDb: () => dbCache,
+  onDatabaseRestored: (restoredDb) => {
+    dbCache = restoredDb;
+    ensureDbCollections();
+    saveDatabase(false);
+  }
+});
 
 const activeSessions = new Map();
 const loginAttempts = new Map();
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+function serializeSessionsObj() {
+  const obj = {};
+  const now = Date.now();
+  activeSessions.forEach((sess, token) => {
+    if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
+      obj[token] = sess;
+    }
+  });
+  return obj;
+}
+
+function hydrateSessionsFromObj(parsed) {
+  const now = Date.now();
+  Object.entries(parsed || {}).forEach(([token, sess]) => {
+    if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
+      activeSessions.set(token, sess);
+    }
+  });
+}
+
 function loadSessions() {
   try {
     if (fs.existsSync(SESSIONS_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8'));
-      const now = Date.now();
-      Object.entries(parsed || {}).forEach(([token, sess]) => {
-        if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
-          activeSessions.set(token, sess);
-        }
-      });
+      hydrateSessionsFromObj(parsed);
     }
   } catch (err) {
     console.error('Error loading sessions:', err);
@@ -44,16 +79,9 @@ function loadSessions() {
 
 function saveSessions() {
   try {
-    const obj = {};
-    const now = Date.now();
-    activeSessions.forEach((sess, token) => {
-      if (sess && sess.loginTime && (now - sess.loginTime <= SESSION_TTL_MS)) {
-        obj[token] = sess;
-      }
-    });
-    const tempFile = SESSIONS_FILE + '.tmp';
-    fs.writeFileSync(tempFile, JSON.stringify(obj, null, 2), 'utf-8');
-    fs.renameSync(tempFile, SESSIONS_FILE);
+    const obj = serializeSessionsObj();
+    storage.writeJsonAtomic(SESSIONS_FILE, obj);
+    storage.queueCloudWrite('sessions', obj);
   } catch (err) {
     console.error('Error saving sessions:', err);
   }
@@ -183,53 +211,64 @@ function getAuthenticatedUser(req) {
 }
 
 
-function loadDatabase() {
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      const content = fs.readFileSync(DB_FILE, 'utf-8');
-      dbCache = JSON.parse(content);
-    } else {
-      dbCache = { settings: {}, projects: [], inventory: [], transactions: [], employees: [], salaryPayments: [] };
-      saveDatabase();
-    }
-  } catch (err) {
-    console.error('Error loading database:', err);
+function ensureDbCollections() {
+  if (!dbCache) {
     dbCache = { settings: {}, projects: [], inventory: [], transactions: [], employees: [], salaryPayments: [] };
   }
+  dbCache.settings = dbCache.settings || {};
+  dbCache.projects = dbCache.projects || [];
+  dbCache.inventory = dbCache.inventory || [];
+  dbCache.transactions = dbCache.transactions || [];
+  dbCache.employees = dbCache.employees || [];
+  dbCache.salaryPayments = dbCache.salaryPayments || [];
+  dbCache.flats = dbCache.flats || [];
+  dbCache.suppliers = dbCache.suppliers || [];
+  dbCache.vendorBills = dbCache.vendorBills || [];
+  dbCache.attendance = dbCache.attendance || [];
+  dbCache.sitePhotos = dbCache.sitePhotos || [];
+  dbCache.siteExpenses = dbCache.siteExpenses || [];
+  dbCache.cashFlowEntries = dbCache.cashFlowEntries || [];
+}
 
-  if (dbCache) {
-    dbCache.settings = dbCache.settings || {};
-    dbCache.projects = dbCache.projects || [];
-    dbCache.inventory = dbCache.inventory || [];
-    dbCache.transactions = dbCache.transactions || [];
-    dbCache.employees = dbCache.employees || [];
-    dbCache.salaryPayments = dbCache.salaryPayments || [];
-    dbCache.flats = dbCache.flats || [];
-    dbCache.suppliers = dbCache.suppliers || [];
-    dbCache.vendorBills = dbCache.vendorBills || [];
-    dbCache.attendance = dbCache.attendance || [];
-    dbCache.sitePhotos = dbCache.sitePhotos || [];
-    dbCache.siteExpenses = dbCache.siteExpenses || [];
-    dbCache.cashFlowEntries = dbCache.cashFlowEntries || [];
+function loadDatabase(forceDiskReload = false) {
+  if (!dbCache || forceDiskReload) {
+    try {
+      if (fs.existsSync(DB_FILE)) {
+        const content = fs.readFileSync(DB_FILE, 'utf-8');
+        dbCache = JSON.parse(content);
+      } else {
+        dbCache = { settings: {}, projects: [], inventory: [], transactions: [], employees: [], salaryPayments: [] };
+        saveDatabase(false);
+      }
+    } catch (err) {
+      console.error('Error loading database:', err);
+      dbCache = { settings: {}, projects: [], inventory: [], transactions: [], employees: [], salaryPayments: [] };
+    }
   }
 
-  try {
-    if (fs.existsSync(PRESETS_FILE)) {
-      presetsCache = JSON.parse(fs.readFileSync(PRESETS_FILE, 'utf-8'));
-    } else {
+  ensureDbCollections();
+
+  if (!presetsCache || forceDiskReload) {
+    try {
+      if (fs.existsSync(PRESETS_FILE)) {
+        presetsCache = JSON.parse(fs.readFileSync(PRESETS_FILE, 'utf-8'));
+      } else {
+        presetsCache = [];
+      }
+    } catch (err) {
+      console.error('Error loading presets:', err);
       presetsCache = [];
     }
-  } catch (err) {
-    console.error('Error loading presets:', err);
-    presetsCache = [];
   }
 }
 
-function saveDatabase() {
+function saveDatabase(triggerPreEditSnapshot = true) {
   try {
-    const tempFile = DB_FILE + '.tmp';
-    fs.writeFileSync(tempFile, JSON.stringify(dbCache, null, 2), 'utf-8');
-    fs.renameSync(tempFile, DB_FILE);
+    if (triggerPreEditSnapshot) {
+      backupManager.maybePreEditSnapshot('auto-edit');
+    }
+    storage.writeJsonAtomic(DB_FILE, dbCache);
+    storage.queueCloudWrite('inventory_db', dbCache);
   } catch (err) {
     console.error('Error saving database:', err);
   }
@@ -912,7 +951,8 @@ function generateDailyWhatsAppBrief(db, customDate = null, portalUrl = null) {
     msg += '• All inventory levels healthy across all sites.\n';
   }
 
-  const resolvedPortalUrl = portalUrl || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
+  const configuredOrigin = (process.env.PORTAL_ORIGIN || '').trim().replace(/\/+$/, '');
+  const resolvedPortalUrl = configuredOrigin || portalUrl || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
   msg += '------------------------------------------\n';
   msg += '_Generated automatically by Amitus Infra Site Command System_\n';
   msg += `🌐 Portal: ${resolvedPortalUrl}`;
@@ -939,7 +979,7 @@ function generateDailyWhatsAppBrief(db, customDate = null, portalUrl = null) {
 
 // In-process 9:00 PM IST scheduler
 function setupEveningReportScheduler() {
-  setInterval(() => {
+  const timer = setInterval(() => {
     try {
       const now = new Date();
       // Calculate IST time (UTC + 5:30)
@@ -963,10 +1003,12 @@ function setupEveningReportScheduler() {
       console.error('Error in evening report scheduler:', err);
     }
   }, 60000);
+  if (timer.unref) timer.unref();
 }
 
 loadDatabase();
 setupEveningReportScheduler();
+backupManager.runStartupAndSchedule();
 
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -1063,6 +1105,34 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    // Optional Custom Canonical Domain Redirect (enabled only when REDIRECT_TO_CANONICAL=true & CANONICAL_HOST is set)
+    const canonicalHost = (process.env.CANONICAL_HOST || '').trim().toLowerCase();
+    const reqHostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0].toLowerCase();
+    if (
+      canonicalHost &&
+      process.env.REDIRECT_TO_CANONICAL === 'true' &&
+      method === 'GET' &&
+      !pathname.startsWith('/api/') &&
+      reqHostHeader &&
+      reqHostHeader !== canonicalHost &&
+      reqHostHeader !== 'localhost' &&
+      reqHostHeader !== '127.0.0.1'
+    ) {
+      res.writeHead(301, { Location: `https://${canonicalHost}${req.url}` });
+      return res.end();
+    }
+
+    if (pathname === '/api/health' && method === 'GET') {
+      const st = storage.getStatus();
+      return sendJson(res, 200, {
+        status: 'ok',
+        service: 'amitus-infra',
+        storageMode: st.mode,
+        uptimeSeconds: Math.round(process.uptime()),
+        timestamp: new Date().toISOString()
+      });
+    }
+
     if (pathname.startsWith('/api/')) {
 
       // 1. Universal Authentication Guard for all protected GET & Mutation API routes
@@ -1099,6 +1169,8 @@ const server = http.createServer(async (req, res) => {
         const isDirectorOnly = (
           pathname === '/api/auth/update-credentials' ||
           pathname === '/api/backup' ||
+          pathname === '/api/backups' || pathname.startsWith('/api/backups/') ||
+          pathname === '/api/system/status' || pathname === '/api/system/cloud-sync' ||
           pathname === '/api/settings' ||
           pathname === '/api/employees' || pathname.startsWith('/api/employees/') ||
           pathname === '/api/payroll' || pathname.startsWith('/api/payroll/') ||
@@ -3120,19 +3192,10 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 13. Backup
+      // 13. Backup, Scheduled Snapshots, Cloud Storage & Custom Domain APIs
       if (pathname === '/api/backup') {
         if (method === 'GET') {
-          const safeBackup = JSON.parse(JSON.stringify(dbCache));
-          if (safeBackup.settings && safeBackup.settings.auth) {
-            delete safeBackup.settings.auth.password;
-            delete safeBackup.settings.auth.pin;
-            delete safeBackup.settings.auth.supervisorPin;
-            delete safeBackup.settings.auth.staffPin;
-          }
-          if (Array.isArray(safeBackup.employees)) {
-            safeBackup.employees = safeBackup.employees.map(sanitizeEmployeeForDirector);
-          }
+          const safeBackup = sanitizeBackupPayload(dbCache, sanitizeEmployeeForDirector);
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Content-Disposition': `attachment; filename="amitus_infra_backup_${new Date().toISOString().split('T')[0]}.json"`,
@@ -3142,17 +3205,108 @@ const server = http.createServer(async (req, res) => {
         }
         if (method === 'POST') {
           const body = await parseJsonBody(req);
-          if (body.projects && body.inventory) {
-            const existingAuth = dbCache.settings && dbCache.settings.auth ? dbCache.settings.auth : {};
-            dbCache = body;
-            dbCache.settings = dbCache.settings || {};
-            dbCache.settings.auth = { ...existingAuth, ...(dbCache.settings.auth || {}) };
-            saveDatabase();
-            return sendJson(res, 200, { success: true, message: 'Database restored successfully' });
-          } else {
-            return sendJson(res, 400, { error: 'Invalid backup structure' });
+          try {
+            const counts = backupManager.restoreFromPayload(body);
+            return sendJson(res, 200, { success: true, message: 'Database restored successfully', counts });
+          } catch (err) {
+            return sendJson(res, 400, { error: err.message || 'Invalid backup structure' });
           }
         }
+      }
+
+      if (pathname === '/api/backups' && method === 'GET') {
+        return sendJson(res, 200, {
+          success: true,
+          snapshots: backupManager.listSnapshots(),
+          scheduleInfo: 'Automatic snapshots on startup, daily at 02:00 AM & 09:05 PM IST, and pre-edit hourly safety points (max 30 local / 7 cloud daily).'
+        });
+      }
+
+      if (pathname === '/api/backups/create' && method === 'POST') {
+        const body = await parseJsonBody(req);
+        const snapshot = backupManager.createSnapshot('manual', body.label || '');
+        if (body.syncToCloud !== false && storage.getStatus().supabaseConfigured) {
+          const todayIst = new Date(Date.now() + 3600000 * 5.5).toISOString().slice(0, 10);
+          backupManager.syncDailyBackupToCloud(todayIst);
+        }
+        return sendJson(res, 201, {
+          success: true,
+          snapshot,
+          snapshots: backupManager.listSnapshots(),
+          message: `Snapshot saved (${snapshot.filename})`
+        });
+      }
+
+      if (pathname === '/api/backups/restore' && method === 'POST') {
+        const body = await parseJsonBody(req);
+        let payloadToRestore = body.data || null;
+        if (!payloadToRestore && body.snapshotFilename) {
+          const snapPath = backupManager.resolveSnapshotPath(body.snapshotFilename);
+          if (!snapPath) {
+            return sendJson(res, 404, { error: 'Backup snapshot not found' });
+          }
+          payloadToRestore = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
+        }
+        try {
+          const counts = backupManager.restoreFromPayload(payloadToRestore);
+          return sendJson(res, 200, {
+            success: true,
+            message: 'Database restored cleanly (pre-restore safety snapshot preserved).',
+            counts
+          });
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message || 'Invalid restore payload' });
+        }
+      }
+
+      if (pathname.startsWith('/api/backups/download/') && method === 'GET') {
+        const fname = pathname.replace('/api/backups/download/', '');
+        const snapPath = backupManager.resolveSnapshotPath(fname);
+        if (!snapPath) {
+          return sendJson(res, 404, { error: 'Snapshot not found' });
+        }
+        const safeName = path.basename(snapPath);
+        const content = fs.readFileSync(snapPath, 'utf-8');
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          ...SECURITY_HEADERS
+        });
+        return res.end(content);
+      }
+
+      if (pathname.startsWith('/api/backups/') && method === 'DELETE') {
+        const fname = pathname.replace('/api/backups/', '');
+        const removed = backupManager.deleteSnapshot(fname);
+        if (!removed) return sendJson(res, 404, { error: 'Snapshot not found' });
+        return sendJson(res, 200, { success: true, snapshots: backupManager.listSnapshots() });
+      }
+
+      if (pathname === '/api/system/status' && method === 'GET') {
+        const reqProto = (req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+        const reqHost = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+        return sendJson(res, 200, {
+          success: true,
+          storage: storage.getStatus(),
+          backups: backupManager.listSnapshots(),
+          domain: {
+            activeOrigin: `${reqProto}://${reqHost}`,
+            activeHost: reqHost.split(':')[0],
+            portalOriginEnv: (process.env.PORTAL_ORIGIN || '').trim() || null,
+            canonicalHost: (process.env.CANONICAL_HOST || '').trim() || null,
+            redirectToCanonical: process.env.REDIRECT_TO_CANONICAL === 'true',
+            renderExternalUrl: process.env.RENDER_EXTERNAL_URL || null
+          }
+        });
+      }
+
+      if (pathname === '/api/system/cloud-sync' && method === 'POST') {
+        const result = await storage.testAndSyncCloud(dbCache, serializeSessionsObj());
+        return sendJson(res, result.ok ? 200 : 400, {
+          success: result.ok,
+          ...result,
+          storage: storage.getStatus()
+        });
       }
 
       return sendJson(res, 404, { error: 'API route not found' });
@@ -3188,10 +3342,29 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`=======================================================`);
-  console.log(`🏗️  Real Estate & Construction Inventory Management App`);
-  console.log(`🌐 Server running at: http://localhost:${PORT}`);
-  console.log(`⚡ Zero external dependencies, ultra-fast startup`);
-  console.log(`=======================================================`);
-});
+async function startServer() {
+  if (storage.getStatus().supabaseConfigured) {
+    const cloudResult = await storage.hydrateFromCloud(dbCache, serializeSessionsObj());
+    if (cloudResult.db) {
+      dbCache = cloudResult.db;
+      ensureDbCollections();
+      console.log('☁️  Hydrated operational database from Supabase Cloud PostgreSQL');
+    } else if (cloudResult.seeded) {
+      console.log('☁️  Seeded initial database to Supabase Cloud PostgreSQL');
+    }
+    if (cloudResult.sessions) {
+      hydrateSessionsFromObj(cloudResult.sessions);
+    }
+  }
+
+  server.listen(PORT, () => {
+    const st = storage.getStatus();
+    console.log(`=======================================================`);
+    console.log(`🏗️  Real Estate & Construction Inventory Management App`);
+    console.log(`🌐 Server running at: http://localhost:${PORT}`);
+    console.log(`💾 Storage Engine: ${st.label}`);
+    console.log(`=======================================================`);
+  });
+}
+
+startServer();
