@@ -7722,9 +7722,37 @@ async function submitChangeCredentials(e) {
   const googleClientId = document.getElementById('cred-google-client-id')?.value.trim();
   const mode = document.getElementById('cred-mode')?.value;
 
-  if (!currentPassword) {
-    showToast('Please enter your current Owner password or PIN to save changes.', 'warning');
+  if (!username) {
+    showToast('Director username cannot be empty.', 'warning');
+    document.getElementById('cred-username')?.focus();
     return;
+  }
+
+  if (!currentPassword) {
+    showToast('Please enter your Current Owner Password or PIN at the top of this form to authorize changes.', 'warning');
+    const curEl = document.getElementById('cred-current-password');
+    if (curEl) {
+      curEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      curEl.focus();
+    }
+    return;
+  }
+
+  if (password && password.length < 8) {
+    showToast('New Director Password must be at least 8 characters long.', 'warning');
+    document.getElementById('cred-password')?.focus();
+    return;
+  }
+  for (const [val, label, elId] of [
+    [pin, 'New Director Quick PIN', 'cred-pin'],
+    [supervisorPin, 'New Supervisor PIN', 'cred-supervisor-pin'],
+    [staffPin, 'Default Staff PIN', 'cred-staff-pin']
+  ]) {
+    if (val && val.length < 6) {
+      showToast(`${label} must be at least 6 digits/characters.`, 'warning');
+      document.getElementById(elId)?.focus();
+      return;
+    }
   }
 
   const payload = {
