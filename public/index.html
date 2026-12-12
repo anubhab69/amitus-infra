@@ -1622,11 +1622,16 @@
               <input type="password" id="login-password" class="form-control" required autocomplete="current-password" placeholder="Enter your private PIN or password" style="font-weight:700;letter-spacing:0.05em;font-size:1rem;">
             </div>
 
-            <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:1rem;">
-              <input type="checkbox" id="login-remember-me" style="width:16px;height:16px;cursor:pointer;">
-              <label for="login-remember-me" style="font-size:0.775rem;color:var(--text-main);cursor:pointer;font-weight:600;">
-                Keep me signed in on this trusted device (7 days)
-              </label>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem;">
+              <div style="display:flex;align-items:center;gap:0.5rem;">
+                <input type="checkbox" id="login-remember-me" style="width:16px;height:16px;cursor:pointer;">
+                <label for="login-remember-me" style="font-size:0.775rem;color:var(--text-main);cursor:pointer;font-weight:600;">
+                  Keep me signed in (7 days)
+                </label>
+              </div>
+              <button type="button" id="login-forgot-btn" onclick="openForgotPasswordModal()" style="background:none;border:none;padding:0;color:var(--primary);font-size:0.775rem;font-weight:700;cursor:pointer;text-decoration:underline;">
+                Forgot Password / PIN?
+              </button>
             </div>
           </div>
 
@@ -1659,6 +1664,108 @@
   </div>
 
   <!-- ==================================================== -->
+  <!-- MODAL: Forgot Password / PIN Recovery (All 3 Roles) -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-forgot-password">
+    <div class="modal-container" style="max-width:480px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🔑 Account Recovery — Password &amp; PIN Help</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('modal-forgot-password')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;gap:0.35rem;margin-bottom:1rem;">
+          <button type="button" class="btn btn-xs btn-primary" id="recover-pill-director" onclick="selectRecoveryRole('director')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;">
+            👑 Owner
+          </button>
+          <button type="button" class="btn btn-xs btn-outline" id="recover-pill-supervisor" onclick="selectRecoveryRole('supervisor')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;">
+            👷 Supervisor
+          </button>
+          <button type="button" class="btn btn-xs btn-outline" id="recover-pill-staff" onclick="selectRecoveryRole('staff')" style="flex:1;padding:0.45rem 0.25rem;font-weight:700;">
+            🪪 Staff
+          </button>
+        </div>
+
+        <!-- Owner Recovery Panel -->
+        <div id="recover-panel-director">
+          <div style="padding:0.75rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);margin-bottom:0.9rem;">
+            <div style="font-weight:800;font-size:0.84rem;color:var(--text-main);margin-bottom:0.25rem;">
+              Option 1: 1-Tap Google Account Recovery (Fastest)
+            </div>
+            <div style="font-size:0.75rem;color:var(--text-muted);line-height:1.45;margin-bottom:0.6rem;">
+              Sign in with your authorized Owner Gmail (<code>amitusinfra2014@gmail.com</code>), then open <strong>⚙️ Change Passwords, PINs &amp; Google Login</strong> to set a new password directly without entering the old one.
+            </div>
+            <button type="button" class="btn btn-sm btn-outline" onclick="startGoogleRecoveryFromModal()" style="width:100%;font-weight:700;">
+              🌐 Back to Sign in with Google
+            </button>
+          </div>
+
+          <form id="form-owner-recovery" onsubmit="submitOwnerRecoveryForm(event)">
+            <div style="font-weight:800;font-size:0.84rem;color:var(--primary);margin-bottom:0.45rem;">
+              Option 2: Reset Using Security Recovery Code
+            </div>
+            <div class="form-group">
+              <label class="form-label">Owner Security Recovery Code <span class="req">*</span></label>
+              <input type="text" id="recover-code" class="form-control" required autocomplete="off" placeholder="e.g. AMITUS-XXXXXX-XXXXXX" style="font-family:monospace;font-weight:700;text-transform:uppercase;">
+            </div>
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="form-label">New Owner Password (Min 8 chars) <span class="req">*</span></label>
+                <input type="password" id="recover-new-password" class="form-control" required minlength="8" placeholder="At least 8 characters">
+              </div>
+              <div class="form-group">
+                <label class="form-label">New Quick PIN (Optional, Min 6 digits)</label>
+                <input type="password" id="recover-new-pin" class="form-control" minlength="6" placeholder="Leave blank to keep/disable">
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm" style="width:100%;padding:0.6rem;font-weight:800;">
+              🔓 Reset Owner Password Now
+            </button>
+          </form>
+        </div>
+
+        <!-- Supervisor Recovery Panel -->
+        <div id="recover-panel-supervisor" style="display:none;">
+          <div style="padding:0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);margin-bottom:0.9rem;">
+            <div style="font-weight:800;font-size:0.86rem;color:var(--text-main);margin-bottom:0.35rem;">
+              👷 Site Supervisor PIN Reset
+            </div>
+            <p style="font-size:0.78rem;color:var(--text-muted);line-height:1.5;margin:0 0 0.75rem 0;">
+              For site financial &amp; stock security, supervisors cannot reset their own PIN online. Ask the Owner to update it in <strong>⚙️ Change Passwords, PINs &amp; Google Login</strong> — or sign in using <strong>Google Sign-In</strong> if your Gmail is authorized.
+            </p>
+            <button type="button" class="btn btn-primary btn-sm" onclick="requestPinResetViaWhatsApp('supervisor')" style="width:100%;font-weight:800;">
+              📲 Request Supervisor PIN Reset on WhatsApp ↗
+            </button>
+          </div>
+        </div>
+
+        <!-- Staff Recovery Panel -->
+        <div id="recover-panel-staff" style="display:none;">
+          <div style="padding:0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);margin-bottom:0.9rem;">
+            <div style="font-weight:800;font-size:0.86rem;color:var(--text-main);margin-bottom:0.35rem;">
+              🪪 Staff Attendance PIN Reset
+            </div>
+            <p style="font-size:0.78rem;color:var(--text-muted);line-height:1.5;margin:0 0 0.75rem 0;">
+              Only the Owner can reset your Attendance PIN from <strong>Workers &amp; Payroll → 🔑</strong> (or use <strong>Sign in with Google</strong> if your Gmail is registered).
+            </p>
+            <div class="form-group">
+              <label class="form-label">Your Name / Registered Mobile (Optional)</label>
+              <input type="text" id="recover-staff-identifier" class="form-control" placeholder="e.g. Ramesh Mistri (9876543210)">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="requestPinResetViaWhatsApp('staff')" style="width:100%;font-weight:800;">
+              📲 Request New Attendance PIN via WhatsApp ↗
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm" onclick="closeModal('modal-forgot-password')">Back to Login</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
   <!-- MODAL: Customize Credentials, PINs & Google Login -->
   <!-- ==================================================== -->
   <div class="modal-overlay" id="modal-change-credentials">
@@ -1671,8 +1778,8 @@
       </div>
       <form id="form-change-credentials" onsubmit="submitChangeCredentials(event)" novalidate>
         <div class="modal-body">
-          <div class="form-group" style="margin-bottom:1rem;padding:0.75rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--primary);">
-            <label class="form-label" style="color:var(--primary);font-weight:800;">🔒 Current Owner Password or PIN (Required to Save Changes) <span class="req">*</span></label>
+          <div class="form-group" id="cred-current-password-box" style="margin-bottom:1rem;padding:0.75rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--primary);">
+            <label class="form-label" id="cred-current-password-label" style="color:var(--primary);font-weight:800;">🔒 Current Owner Password or PIN (Required to Save Changes) <span class="req">*</span></label>
             <input type="password" id="cred-current-password" class="form-control" autocomplete="current-password" placeholder="Enter your current Owner password or Owner PIN">
           </div>
 
@@ -1772,6 +1879,21 @@
             <div style="font-size:0.725rem;color:var(--text-muted);margin-top:4px;">
               Created in Google Cloud Console → Credentials → OAuth 2.0 (or set <code>GOOGLE_CLIENT_ID</code> in Render Env) with Authorized JavaScript Origin: <code style="color:var(--primary);">https://amitus-infra.onrender.com</code>. Works for Owner, Supervisors, and Staff whose Gmail IDs are saved.
             </div>
+          </div>
+
+          <div style="margin-top:1.15rem;padding:0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+              <div>
+                <strong style="font-size:0.84rem;color:var(--text-main);">🔐 Owner Security Recovery Code</strong>
+                <div id="cred-recovery-status" style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">
+                  Not generated yet — generate an offline backup code to reset Owner password if ever locked out.
+                </div>
+              </div>
+              <button type="button" class="btn btn-xs btn-outline" onclick="generateOwnerRecoveryCode()" style="font-weight:700;">
+                🎲 Generate Recovery Code
+              </button>
+            </div>
+            <div id="cred-recovery-output" style="display:none;margin-top:0.65rem;padding:0.6rem 0.75rem;border-radius:6px;background:var(--bg-card);border:1px dashed var(--primary);"></div>
           </div>
 
           <div style="margin-top:1.25rem;padding-top:0.85rem;border-top:1px solid var(--border);">

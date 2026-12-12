@@ -7937,6 +7937,149 @@ function triggerGoogleSignInPrompt() {
   }
 }
 
+function openForgotPasswordModal() {
+  const activeRole = document.getElementById('login-role-hint')?.value || 'director';
+  const codeEl = document.getElementById('recover-code');
+  const passEl = document.getElementById('recover-new-password');
+  const pinEl = document.getElementById('recover-new-pin');
+  const staffIdEl = document.getElementById('recover-staff-identifier');
+  if (codeEl) codeEl.value = '';
+  if (passEl) passEl.value = '';
+  if (pinEl) pinEl.value = '';
+  if (staffIdEl) staffIdEl.value = '';
+  selectRecoveryRole(activeRole);
+  closeModal('modal-director-login');
+  openModal('modal-forgot-password');
+}
+
+function selectRecoveryRole(role) {
+  ['director', 'supervisor', 'staff'].forEach(r => {
+    const pill = document.getElementById(`recover-pill-${r}`);
+    const panel = document.getElementById(`recover-panel-${r}`);
+    if (pill) {
+      pill.classList.toggle('btn-primary', r === role);
+      pill.classList.toggle('btn-outline', r !== role);
+    }
+    if (panel) {
+      panel.style.display = r === role ? 'block' : 'none';
+    }
+  });
+}
+
+function startGoogleRecoveryFromModal() {
+  closeModal('modal-forgot-password');
+  openDirectorLoginModal();
+  setTimeout(() => {
+    triggerGoogleSignInPrompt();
+  }, 150);
+}
+
+async function submitOwnerRecoveryForm(e) {
+  e.preventDefault();
+  const recoveryCode = document.getElementById('recover-code')?.value.trim();
+  const newPassword = document.getElementById('recover-new-password')?.value.trim();
+  const newPin = document.getElementById('recover-new-pin')?.value.trim();
+
+  if (!recoveryCode) {
+    showToast('Please enter your Owner Security Recovery Code.', 'warning');
+    return;
+  }
+  if (!newPassword || newPassword.length < 8) {
+    showToast('New Owner Password must be at least 8 characters long.', 'warning');
+    return;
+  }
+  if (newPin && newPin.length < 6) {
+    showToast('New Quick PIN must be at least 6 digits/characters.', 'warning');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/recover', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recoveryCode,
+        newPassword,
+        ...(newPin ? { newPin } : {})
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Password recovery failed');
+
+    closeModal('modal-forgot-password');
+    showToast(data.message || 'Owner password reset cleanly! Please sign in now.', 'success');
+    openDirectorLoginModal();
+    selectLoginRole('director');
+    const loginUserEl = document.getElementById('login-username');
+    if (loginUserEl && data.username) loginUserEl.value = data.username;
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function requestPinResetViaWhatsApp(role) {
+  const staffInfo = document.getElementById('recover-staff-identifier')?.value.trim();
+  const rawPhone = (state.settings && state.settings.phone ? state.settings.phone : '919863177877').replace(/[^0-9]/g, '');
+  const cleanPhone = rawPhone.startsWith('91') ? rawPhone : ('91' + rawPhone.replace(/^0+/, ''));
+  const msg = role === 'supervisor'
+    ? 'Hello Santanu Sir, I forgot my Site Supervisor PIN for Amitus Construction Portal. Please reset and share a new Supervisor PIN from Change Passwords, PINs & Google Login.'
+    : `Hello Santanu Sir, I forgot my Staff Attendance PIN for Amitus Construction Portal.${staffInfo ? ` Worker Details: ${staffInfo}.` : ''} Please reset & share a new PIN via Workers & Payroll.`;
+  window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+  showToast('Opening WhatsApp PIN reset request to Owner...', 'info');
+}
+
+async function generateOwnerRecoveryCode() {
+  const auth = state.settings?.auth || {};
+  const curPass = document.getElementById('cred-current-password')?.value.trim() || '';
+  if (!auth.signedInViaGoogle && !curPass) {
+    showToast('Enter your Current Owner Password or PIN at the top first to generate a Recovery Code.', 'warning');
+    const curEl = document.getElementById('cred-current-password');
+    if (curEl) {
+      curEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      curEl.focus();
+    }
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/auth/update-credentials', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        currentPassword: curPass,
+        generateRecoveryCode: true
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.generatedRecoveryCode) throw new Error(data.error || 'Could not generate recovery code');
+
+    const code = data.generatedRecoveryCode;
+    const outEl = document.getElementById('cred-recovery-output');
+    const statusEl = document.getElementById('cred-recovery-status');
+    if (statusEl) {
+      statusEl.innerHTML = '<span style="color:var(--success);font-weight:700;">✅ Active — new Recovery Code generated (save below cleanly!)</span>';
+    }
+    if (outEl) {
+      outEl.style.display = 'block';
+      outEl.innerHTML = `
+        <div style="font-size:0.72rem;color:var(--warning);font-weight:700;margin-bottom:0.3rem;">
+          ⚠️ Shown once only — save this code safely offline:
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+          <code style="font-size:0.95rem;font-weight:800;color:var(--primary);letter-spacing:0.06em;">${code}</code>
+          <button type="button" class="btn btn-xs btn-primary" onclick="navigator.clipboard.writeText('${code}').then(() => showToast('Recovery Code copied!', 'success'))">
+            📋 Copy Code
+          </button>
+        </div>
+      `;
+    }
+    showToast('Owner Recovery Code generated! Copy and store it safely.', 'success');
+    await loadData();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 function openChangeCredentialsModal() {
   const auth = state.settings?.auth || {};
   const modeEl = document.getElementById('cred-mode');
@@ -7966,6 +8109,29 @@ function openChangeCredentialsModal() {
   if (curPassEl) curPassEl.value = '';
   if (emailEl) emailEl.value = auth.googleEmail || 'amitusinfra2014@gmail.com';
   if (clientIdEl) clientIdEl.value = auth.googleClientId || '';
+
+  const curLabelEl = document.getElementById('cred-current-password-label');
+  if (curLabelEl) {
+    curLabelEl.innerHTML = auth.signedInViaGoogle
+      ? '🔓 Verified via Google Sign-In (Current Password Optional)'
+      : '🔒 Current Owner Password or PIN (Required to Save Changes) <span class="req">*</span>';
+  }
+  if (curPassEl) {
+    curPassEl.placeholder = auth.signedInViaGoogle
+      ? 'Optional (already verified via Google Sign-In)'
+      : 'Enter your current Owner password or Owner PIN';
+  }
+  const recStatusEl = document.getElementById('cred-recovery-status');
+  const recOutEl = document.getElementById('cred-recovery-output');
+  if (recOutEl) {
+    recOutEl.style.display = 'none';
+    recOutEl.innerHTML = '';
+  }
+  if (recStatusEl) {
+    recStatusEl.innerHTML = auth.hasRecoveryCode
+      ? '<span style="color:var(--success);font-weight:700;">✅ Recovery Code active</span> — generate again anytime to replace it.'
+      : 'Not generated yet — generate an offline backup code to reset Owner password if ever locked out.';
+  }
 
   openModal('modal-change-credentials');
   loadActiveSessionsForModal();
@@ -8143,7 +8309,7 @@ async function submitChangeCredentials(e) {
     return;
   }
 
-  if (!currentPassword) {
+  if (!currentPassword && !state.settings?.auth?.signedInViaGoogle) {
     showToast('Please enter your Current Owner Password or PIN at the top of this form to authorize changes.', 'warning');
     const curEl = document.getElementById('cred-current-password');
     if (curEl) {

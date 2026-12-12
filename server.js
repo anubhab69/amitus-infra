@@ -1282,7 +1282,7 @@ const server = http.createServer(async (req, res) => {
       const isPublicEndpoint = (
         (pathname === '/api/data' && method === 'GET') ||
         (pathname === '/api/presets' && method === 'GET') ||
-        (['/api/auth/login', '/api/auth/google', '/api/auth/verify', '/api/auth/logout'].includes(pathname) && method === 'POST')
+        (['/api/auth/login', '/api/auth/google', '/api/auth/verify', '/api/auth/logout', '/api/auth/recover'].includes(pathname) && method === 'POST')
       );
 
       let currentSession = null;
@@ -1557,6 +1557,12 @@ const server = http.createServer(async (req, res) => {
 
         if (grantedRole) {
           resetFailedLogins(clientIp, 'google-oauth');
+          if (grantedRole === 'director') {
+            resetFailedLogins(clientIp, authConfig.username || 'amitus');
+            if (authConfig.phone) resetFailedLogins(clientIp, authConfig.phone);
+          } else if (grantedRole === 'supervisor') {
+            resetFailedLogins(clientIp, authConfig.supervisorUsername || 'supervisor');
+          }
           const token = crypto.randomBytes(32).toString('hex');
           const nowTs = Date.now();
           const session = {
@@ -1568,6 +1574,7 @@ const server = http.createServer(async (req, res) => {
                 : (payload.name || authConfig.directorName || `Director (${userEmail})`)),
             email: userEmail,
             role: grantedRole,
+            authMethod: 'google',
             ...(grantedRole === 'staff' ? {
               employeeId: matchedStaff.id,
               projectId: matchedStaff.assignedProjectId || matchedStaff.projectId || ''
@@ -1688,6 +1695,68 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { success: true, message: 'Session revoked cleanly' }, extra);
       }
 
+      if (pathname === '/api/auth/recover' && method === 'POST') {
+        const clientIp = getClientIp(req);
+        const rateCheck = checkRateLimit(clientIp, 'auth-recover');
+        if (!rateCheck.allowed) {
+          return sendJson(res, 429, { success: false, error: rateCheck.message });
+        }
+
+        loadDatabase();
+        const body = await parseJsonBody(req);
+        const rawCode = String(body.recoveryCode || '').trim();
+        const newPass = String(body.newPassword || '').trim();
+        const newPin = String(body.newPin || '').trim();
+
+        if (!rawCode) {
+          return sendJson(res, 400, { error: 'Security Recovery Code is required.' });
+        }
+        if (!newPass || newPass.length < 8) {
+          return sendJson(res, 400, { error: 'New Owner Password must be at least 8 characters long.' });
+        }
+        if (newPin && (newPin.length < 6 || isWeakPin(newPin))) {
+          return sendJson(res, 400, { error: 'New Owner Quick PIN must be at least 6 non-sequential digits/characters.' });
+        }
+
+        dbCache.settings.auth = dbCache.settings.auth || {};
+        const authCfg = dbCache.settings.auth;
+        const envKey = String(process.env.PORTAL_RECOVERY_KEY || '').trim();
+        const matchesEnvKey = Boolean(envKey && verifySecret(rawCode, envKey));
+        const matchesSavedHash = Boolean(
+          authCfg.recoveryCodeHash &&
+          (verifySecret(rawCode, authCfg.recoveryCodeHash) || verifySecret(rawCode.toUpperCase(), authCfg.recoveryCodeHash))
+        );
+
+        if (!matchesEnvKey && !matchesSavedHash) {
+          recordFailedLogin(clientIp, 'auth-recover');
+          return sendJson(res, 401, {
+            error: authCfg.recoveryCodeHash || envKey
+              ? 'Invalid Security Recovery Code.'
+              : 'No Recovery Code has been generated yet. Sign in with Google as Owner or set PORTAL_RECOVERY_KEY on Render.'
+          });
+        }
+
+        resetFailedLogins(clientIp, 'auth-recover');
+        resetFailedLogins(clientIp, authCfg.username || 'amitus');
+        if (authCfg.phone) resetFailedLogins(clientIp, authCfg.phone);
+        authCfg.password = hashSecret(newPass);
+        if (newPin) {
+          authCfg.pin = hashSecret(newPin);
+        } else if (authCfg.pin && verifySecret('77877', authCfg.pin)) {
+          authCfg.pin = '';
+          authCfg.ownerPasswordOnly = true;
+        }
+        // Force re-login on all devices after emergency password recovery
+        activeSessions.clear();
+        saveSessions();
+        saveDatabase();
+        return sendJson(res, 200, {
+          success: true,
+          username: authCfg.username || 'amitus',
+          message: 'Owner password reset cleanly! All old sessions signed out — please sign in with your new password.'
+        });
+      }
+
       if (pathname === '/api/auth/update-credentials' && method === 'POST') {
         const session = currentSession || getAuthenticatedUser(req);
         if (!session) return sendJson(res, 401, { error: 'Authentication required to update credentials' });
@@ -1697,10 +1766,11 @@ const server = http.createServer(async (req, res) => {
         dbCache.settings.auth = dbCache.settings.auth || {};
         const authCfg = dbCache.settings.auth;
 
-        // Require current Owner password or PIN whenever updating credentials or security policy
+        // Require current Owner password/PIN, OR a fresh Google Sign-In verified Director session
         const curSecret = String(body.currentPassword || '').trim();
         const validCurrent = curSecret && (verifySecret(curSecret, authCfg.password) || verifySecret(curSecret, authCfg.pin));
-        if (!validCurrent) {
+        const googleVerified = session.authMethod === 'google';
+        if (!validCurrent && !googleVerified) {
           return sendJson(res, 401, { error: 'Current Owner password or PIN is required to update security credentials' });
         }
 
@@ -1774,13 +1844,22 @@ const server = http.createServer(async (req, res) => {
         if (body.supervisorGoogleEmail !== undefined) authCfg.supervisorGoogleEmail = String(body.supervisorGoogleEmail || '').trim().toLowerCase();
         if (body.mode) authCfg.mode = body.mode;
 
+        let generatedRecoveryCode = null;
+        if (body.generateRecoveryCode === true) {
+          generatedRecoveryCode = `AMITUS-${crypto.randomBytes(3).toString('hex').toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+          authCfg.recoveryCodeHash = hashSecret(generatedRecoveryCode);
+        }
+
         saveDatabase();
         return sendJson(res, 200, {
           success: true,
           disabledDefaultPin,
-          message: disabledDefaultPin
-            ? 'Password updated! Default Quick PIN (77877) was automatically disabled so old credentials can no longer sign in.'
-            : 'Security credentials and PINs updated & hashed successfully!'
+          ...(generatedRecoveryCode ? { generatedRecoveryCode } : {}),
+          message: generatedRecoveryCode
+            ? 'New Owner Security Recovery Code generated! Copy and store it safely offline.'
+            : (disabledDefaultPin
+              ? 'Password updated! Default Quick PIN (77877) was automatically disabled so old credentials can no longer sign in.'
+              : 'Security credentials and PINs updated & hashed successfully!')
         });
       }
 
@@ -1844,7 +1923,9 @@ const server = http.createServer(async (req, res) => {
           username: authConfig.username || 'amitus',
           ...(session.role === 'director' ? {
             supervisorUsername: authConfig.supervisorUsername || 'supervisor',
-            supervisorGoogleEmail: authConfig.supervisorGoogleEmail || ''
+            supervisorGoogleEmail: authConfig.supervisorGoogleEmail || '',
+            hasRecoveryCode: Boolean(authConfig.recoveryCodeHash),
+            signedInViaGoogle: session.authMethod === 'google'
           } : {}),
           googleClientId: getResolvedGoogleClientId(authConfig),
           googleEmail: authConfig.googleEmail || 'amitusinfra2014@gmail.com'

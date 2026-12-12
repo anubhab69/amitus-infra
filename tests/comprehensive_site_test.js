@@ -941,19 +941,61 @@ async function runTestSuite() {
     }
 
     // ----------------------------------------------------
-    // TEST 14: Session Logout, Force Logout All Devices & Invalidation
+    // TEST 14: Recovery Code Reset & Session Invalidation
     // ----------------------------------------------------
-    console.log('\n14. Testing Session Invalidation (Logout & Logout All Devices)...');
-    const logoutAllRes = await makeRequest('POST', '/api/auth/logout-all', { includeSelf: false }, { Authorization: `Bearer ${dirToken}` });
-    assert(logoutAllRes.statusCode === 200 && logoutAllRes.data.revokedCount >= 1, 'Director POST /api/auth/logout-all revokes all other device sessions');
+    console.log('\n14. Testing Security Recovery Code Reset & Session Invalidation...');
+    const genRecRes = await makeRequest('POST', '/api/auth/update-credentials', {
+      currentPassword: 'amitus2001',
+      generateRecoveryCode: true
+    }, { Authorization: `Bearer ${dirToken}` });
+    const recCode = genRecRes.data?.generatedRecoveryCode || '';
+    assert(genRecRes.statusCode === 200 && recCode.startsWith('AMITUS-'), 'Owner generates 1-time Security Recovery Code');
+
+    const backupAfterRec = await makeRequest('GET', '/api/backup', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      backupAfterRec.statusCode === 200 &&
+      backupAfterRec.data?.settings?.auth?.recoveryCodeHash === undefined,
+      'Backup payload strictly redacts recoveryCodeHash'
+    );
+
+    const badRecRes = await makeRequest('POST', '/api/auth/recover', {
+      recoveryCode: 'AMITUS-000000-000000',
+      newPassword: 'RecoveredPass2026'
+    }, { 'x-forwarded-for': '198.51.100.71' });
+    assert(badRecRes.statusCode === 401, 'Invalid Recovery Code rejected with 401');
+
+    const weakRecRes = await makeRequest('POST', '/api/auth/recover', {
+      recoveryCode: recCode,
+      newPassword: '123'
+    }, { 'x-forwarded-for': '198.51.100.72' });
+    assert(weakRecRes.statusCode === 400, 'Short recovery password (<8 chars) rejected with 400');
+
+    const validRecRes = await makeRequest('POST', '/api/auth/recover', {
+      recoveryCode: recCode,
+      newPassword: 'RecoveredPass2026'
+    }, { 'x-forwarded-for': '198.51.100.73' });
+    assert(validRecRes.statusCode === 200, 'Valid Recovery Code resets Owner password');
+
+    const oldDirTokenRevoked = await makeRequest('POST', '/api/auth/verify', null, { Authorization: `Bearer ${dirToken}` });
+    assert(oldDirTokenRevoked.statusCode === 401, 'All prior Owner sessions invalidated immediately after recovery reset');
+
+    const recLoginRes = await makeRequest('POST', '/api/auth/login', {
+      username: 'amitus',
+      password: 'RecoveredPass2026'
+    }, { 'x-forwarded-for': '198.51.100.74' });
+    assert(recLoginRes.statusCode === 200 && Boolean(recLoginRes.data.token), 'Owner logs in cleanly with recovered password');
+    const recoveredDirToken = recLoginRes.data.token;
+
+    const logoutAllRes = await makeRequest('POST', '/api/auth/logout-all', { includeSelf: false }, { Authorization: `Bearer ${recoveredDirToken}` });
+    assert(logoutAllRes.statusCode === 200, 'Director POST /api/auth/logout-all succeeds cleanly');
 
     const supVerifyAfterAll = await makeRequest('POST', '/api/auth/verify', null, { Authorization: `Bearer ${supToken}` });
     assert(supVerifyAfterAll.statusCode === 401, 'Supervisor session is immediately invalidated after logout-all');
 
-    const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${dirToken}` });
+    const logoutRes = await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${recoveredDirToken}` });
     assert(logoutRes.statusCode === 200, 'POST /api/auth/logout succeeds');
 
-    const verifyAfterLogout = await makeRequest('POST', '/api/auth/verify', null, { Authorization: `Bearer ${dirToken}` });
+    const verifyAfterLogout = await makeRequest('POST', '/api/auth/verify', null, { Authorization: `Bearer ${recoveredDirToken}` });
     assert(verifyAfterLogout.statusCode === 401, 'Logged out token is invalidated and rejected with 401');
 
     await makeRequest('POST', '/api/auth/logout', null, { Authorization: `Bearer ${supToken}` });
