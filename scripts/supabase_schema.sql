@@ -1,4 +1,4 @@
--- Amitus Infra — Supabase Cloud PostgreSQL Schema
+-- Amitus Construction — Supabase Cloud PostgreSQL Schema
 -- Run this once in Supabase -> SQL Editor -> New Query -> Run
 
 CREATE TABLE IF NOT EXISTS public.amitus_kv_store (

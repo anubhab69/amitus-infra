@@ -1,6 +1,6 @@
 # ☁️ Cloud Database, Automated Backups & Custom Domain Setup Guide
 
-This guide covers permanent **Supabase Cloud PostgreSQL persistence**, **automated rolling backups**, and **Custom Domain + HTTPS** for **Amitus Infra**.
+This guide covers permanent **Supabase Cloud PostgreSQL persistence**, **automated rolling backups**, and **Custom Domain + HTTPS** for **Amitus Construction**.
 
 ---
 

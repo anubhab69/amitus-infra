@@ -1,5 +1,5 @@
 // Automated End-to-End Security & Functional Verification Suite
-// Amitus Infra Management System (Self-Isolated Temp DB Runner)
+// Amitus Construction Management System (Self-Isolated Temp DB Runner)
 
 const http = require('http');
 const fs = require('fs');
@@ -123,7 +123,7 @@ async function seedIsolatedFixtures(dirToken) {
 
 async function runTestSuite() {
   console.log('\n======================================================');
-  console.log('🛡️  AMITUS INFRA — SECURITY & FUNCTIONAL TEST SUITE');
+  console.log('🛡️  AMITUS CONSTRUCTION — SECURITY & FUNCTIONAL TEST SUITE');
   console.log('======================================================\n');
 
   const rootDir = path.join(__dirname, '..');

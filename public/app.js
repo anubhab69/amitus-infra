@@ -3,7 +3,7 @@
 
 const state = {
   settings: {
-    businessName: "Amitus Infra",
+    businessName: "Amitus Construction",
     tagline: "Building Home Of Your Dream — Since 2001",
     ownerName: "Managing Director",
     phone: "098631 77877",
@@ -125,7 +125,7 @@ function initTheme() {
   if (saved) {
     state.theme = saved;
   } else {
-    // Default to dark mode to match Amitus Infra's signature logo aesthetic
+    // Default to dark mode to match Amitus Construction's signature logo aesthetic
     state.theme = 'dark';
   }
   applyTheme();
@@ -4076,7 +4076,7 @@ function buildShareStaffMessage(emp, proj, plainPin = '') {
   }
 
   return [
-    '🪪 *AMITUS INFRA — STAFF PORTAL LOGIN*',
+    '🪪 *AMITUS CONSTRUCTION — STAFF PORTAL LOGIN*',
     `Hello *${emp.name}*, your staff attendance account is active for *${siteLabel}*.`,
     '',
     `🌐 *Portal Link:* ${origin}`,
@@ -4400,8 +4400,8 @@ function printPaymentReceipt(payId) {
     <body>
       <div class="voucher-box">
         <div class="header">
-          <img src="logo.jpg" alt="Amitus Infra" class="header-logo">
-          <h2>AMITUS <span class="gold-span">INFRA</span></h2>
+          <img src="logo.jpg" alt="Amitus Construction" class="header-logo">
+          <h2>AMITUS <span class="gold-span">CONSTRUCTION</span></h2>
           <div class="tagline">BUILDING HOME OF YOUR DREAM • SINCE 2001</div>
           <div class="address-line">Water Supply Road, Shibnagar, Agartala, Tripura - 799001 • 📞 098631 77877</div>
           <div class="voucher-badge">PAYMENT DISBURSEMENT VOUCHER</div>
@@ -4517,7 +4517,7 @@ function sendWhatsAppMessage() {
 
 
 // ====================================================
-// 10. AMITUS INFRA OFFICIAL HOME SHOWCASE (FROM FB & 23-YEAR HERITAGE)
+// 10. AMITUS CONSTRUCTION OFFICIAL HOME SHOWCASE (FROM FB & 23-YEAR HERITAGE)
 // ====================================================
 function renderHomePage(container) {
   const g4Proj = state.projects.find(p => p.id === 'proj_horizon') || state.projects[0] || { code: 'AG4-SHIB', name: 'Amitus G+4 Residency (12 Flats)', location: 'Shibnagar / Dhaleswar, Agartala', constructionPhase: 'RCC Framing', progressPct: 0 };
@@ -4542,7 +4542,7 @@ function renderHomePage(container) {
         <div>
           <div class="home-hero-badge">
             <span class="infra-pulse-dot"></span>
-            <span>🏗️ AMITUS INFRA • REAL ESTATE &amp; CIVIL INFRA SINCE 2001</span>
+            <span>🏗️ AMITUS CONSTRUCTION • REAL ESTATE &amp; CIVIL INFRA SINCE 2001</span>
           </div>
 
           <h1 class="home-hero-title">
@@ -4557,7 +4557,7 @@ function renderHomePage(container) {
             <a href="tel:09863177877" class="btn btn-primary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
               📞 Call Director (098631 77877)
             </a>
-            <a href="https://wa.me/919863177877?text=Hi%20Amitus%20Infra,%20I%20am%20interested%20in%20your%20construction%20and%20apartment%20projects" target="_blank" class="btn btn-secondary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
+            <a href="https://wa.me/919863177877?text=Hi%20Amitus%20Construction,%20I%20am%20interested%20in%20your%20construction%20and%20apartment%20projects" target="_blank" class="btn btn-secondary" style="padding:0.65rem 1.25rem;font-size:0.9rem;font-weight:700;display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;">
               💬 WhatsApp Inquiry ↗
             </a>
             <button type="button" class="btn btn-outline" onclick="document.getElementById('home-featured-developments')?.scrollIntoView({behavior:'smooth'})" style="padding:0.65rem 1.1rem;font-size:0.88rem;font-weight:700;">
@@ -4727,7 +4727,7 @@ function renderHomePage(container) {
     <!-- 2b. Civil & Real Estate Execution Lifecycle -->
     <div class="home-section-header" style="margin-bottom:1.35rem;">
       <h2>Precision Engineering From Blueprint to Key Handover</h2>
-      <p>Every Amitus Infra residence follows strict structural testing and real-time site supervision.</p>
+      <p>Every Amitus Construction residence follows strict structural testing and real-time site supervision.</p>
     </div>
     <div class="infra-pillars-grid">
       <div class="infra-pillar-card" style="animation-delay:0.06s;">
@@ -4953,11 +4953,11 @@ function renderHomePage(container) {
       </div>
       <div>
         <div style="font-size:1.05rem;font-style:italic;color:var(--text-main);line-height:1.6;font-weight:500;">
-          "For more than 23 years, our philosophy at Amitus Infra has been simple: we do not merely construct concrete structures; we build homes where families thrive and dreams take root. Every slab we cast and every brick we lay carries our personal guarantee of safety, durability, and craftsmanship."
+          "For more than 23 years, our philosophy at Amitus Construction has been simple: we do not merely construct concrete structures; we build homes where families thrive and dreams take root. Every slab we cast and every brick we lay carries our personal guarantee of safety, durability, and craftsmanship."
         </div>
         <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
           <strong style="font-size:0.95rem;color:var(--primary);">Santanu Bhaumik</strong>
-          <span style="color:var(--text-muted);font-size:0.8rem;">— Founder &amp; Managing Director, Amitus Infra (Since 2001)</span>
+          <span style="color:var(--text-muted);font-size:0.8rem;">— Founder &amp; Managing Director, Amitus Construction (Since 2001)</span>
           <a href="tel:09863177877" style="color:var(--text-main);font-size:0.75rem;font-weight:700;margin-left:auto;text-decoration:none;">
             📞 098631 77877
           </a>
@@ -4972,7 +4972,7 @@ function renderHomePage(container) {
           FREE SITE VISIT &amp; CONSULTATION
         </span>
         <h2 style="font-size:1.5rem;font-weight:800;color:var(--text-main);margin-top:0.4rem;">
-          Plan Your Dream Home with Amitus Infra
+          Plan Your Dream Home with Amitus Construction
         </h2>
         <p style="font-size:0.825rem;color:var(--text-muted);margin-top:0.25rem;">
           Interested in booking a 2BHK/3BHK flat or constructing a custom house in Agartala? Send your specifications directly to Director Santanu Bhaumik via WhatsApp.
@@ -5035,11 +5035,11 @@ function renderHomePage(container) {
     <div style="background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1.5rem 1.75rem;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1.25rem;margin-bottom:2rem;">
       <div style="display:flex;align-items:center;gap:1rem;">
         <div style="width:48px;height:48px;border-radius:var(--radius-sm);background:#000;border:1px solid var(--border-focus);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;">
-          <img src="logo.jpg" alt="Amitus Infra" style="width:100%;height:100%;object-fit:contain;">
+          <img src="logo.jpg" alt="Amitus Construction" style="width:100%;height:100%;object-fit:contain;">
         </div>
         <div>
           <h4 style="font-size:1.05rem;font-weight:800;color:var(--text-main);">
-            Amitus Infra Registered Office &amp; Site Engineering Bay
+            Amitus Construction Registered Office &amp; Site Engineering Bay
           </h4>
           <p style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">
             Water Supply Road, Shibnagar, Dhaleswar, Agartala, Tripura - 799001 • Hotline: <strong>098631 77877</strong>
@@ -5101,14 +5101,14 @@ function submitHomeInquiry(e) {
     return;
   }
 
-  let text = `🏗️ *AMITUS INFRA — CLIENT INQUIRY*\n`;
+  let text = `🏗️ *AMITUS CONSTRUCTION — CLIENT INQUIRY*\n`;
   text += `👤 *Name:* ${name}\n`;
   text += `📞 *Phone:* ${phone}\n`;
   text += `🏢 *Interested In:* ${type}\n`;
   text += `📍 *Preferred Area:* ${location}\n`;
   text += `💰 *Budget Range:* ${budget}\n`;
   text += `💬 *Requirements:* ${msg}\n\n`;
-  text += `_Submitted via Amitus Infra Online Portal_`;
+  text += `_Submitted via Amitus Construction Online Portal_`;
 
   const waUrl = `https://wa.me/919863177877?text=${encodeURIComponent(text)}`;
   window.open(waUrl, '_blank');
@@ -5621,7 +5621,7 @@ function sendEstimatorWhatsApp(type, cement, sand, stone, steel, area) {
   const targetSiteId = document.getElementById('estimator-site-select')?.value || state.selectedProjectId;
   const proj = state.projects.find(p => p.id === targetSiteId) || state.projects[0];
 
-  let text = `🏗️ *AMITUS INFRA — CIVIL MATERIAL INDENT*
+  let text = `🏗️ *AMITUS CONSTRUCTION — CIVIL MATERIAL INDENT*
 `;
   text += `📍 *Site Project:* ${proj.name} [${proj.code}]
 `;
@@ -5664,7 +5664,7 @@ function sendEstimatorWhatsApp(type, cement, sand, stone, steel, area) {
   }
 
   text += `
-_Generated via Amitus Infra Civil Estimator_`;
+_Generated via Amitus Construction Civil Estimator_`;
 
   const waUrl = `https://wa.me/919863177877?text=${encodeURIComponent(text)}`;
   window.open(waUrl, '_blank');
@@ -6881,7 +6881,7 @@ function showFlatDetailsModal(flatId) {
 
         <div style="display:flex;gap:0.4rem;">
           <a href="tel:${flat.buyer.phone}" class="btn btn-sm btn-outline">📞 Call Buyer</a>
-          <a href="https://wa.me/91${flat.buyer.phone.replace(/\D/g, '')}?text=Hi%20${encodeURIComponent(flat.buyer.name)},%20update%20regarding%20your%20Amitus%20Infra%20Flat%20${flat.flatNumber}" target="_blank" class="btn btn-sm btn-secondary">
+          <a href="https://wa.me/91${flat.buyer.phone.replace(/\D/g, '')}?text=Hi%20${encodeURIComponent(flat.buyer.name)},%20update%20regarding%20your%20Amitus%20Construction%20Flat%20${flat.flatNumber}" target="_blank" class="btn btn-sm btn-secondary">
             💬 WhatsApp
           </a>
         </div>
@@ -6970,7 +6970,7 @@ function sendMilestoneDemandWhatsApp(flatId) {
 
   const pendingMilestone = (flat.milestones || []).find(m => m.status !== 'paid') || flat.milestones[0];
 
-  let text = `🏢 *AMITUS INFRA — PAYMENT DEMAND NOTICE*
+  let text = `🏢 *AMITUS CONSTRUCTION — PAYMENT DEMAND NOTICE*
 `;
   text += `👤 *Dear ${flat.buyer.name},*
 `;
@@ -6981,7 +6981,7 @@ function sendMilestoneDemandWhatsApp(flatId) {
 `;
   text += `💰 *Amount Payable:* ₹ ${pendingMilestone.amount.toLocaleString('en-IN')}
 `;
-  text += `🏦 *Bank Account Details:* Amitus Infra, Agartala
+  text += `🏦 *Bank Account Details:* Amitus Construction, Agartala
 
 `;
   text += `Kindly transfer via NEFT/Cheque and share the receipt reference.
@@ -7083,7 +7083,7 @@ function renderSupplierKhata(container) {
 
             <div style="display:flex;gap:0.4rem;padding-top:0.75rem;border-top:1px solid var(--border);">
               <a href="tel:${s.phone}" class="btn btn-xs btn-outline" style="flex:1;text-align:center;">📞 Call</a>
-              <a href="https://wa.me/91${s.phone.replace(/\D/g, '')}?text=Hi%20${encodeURIComponent(s.name)},%20Amitus%20Infra%20account%20statement" target="_blank" class="btn btn-xs btn-secondary" style="flex:1;text-align:center;">
+              <a href="https://wa.me/91${s.phone.replace(/\D/g, '')}?text=Hi%20${encodeURIComponent(s.name)},%20Amitus%20Construction%20account%20statement" target="_blank" class="btn btn-xs btn-secondary" style="flex:1;text-align:center;">
                 💬 WhatsApp
               </a>
               <button class="btn btn-xs btn-primary" onclick="openPayVendorBillModalForSupplier('${s.id}')">
@@ -8419,7 +8419,7 @@ async function downloadLiveBackupJson() {
     const downloadUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = downloadUrl;
-    a.download = `amitus_infra_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `amitus_construction_backup_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();

@@ -1,4 +1,4 @@
-/* Amitus Infra — Brand Colors & Architectural Construction Theme */
+/* Amitus Construction — Brand Colors & Architectural Construction Theme */
 /* Logo Palette: Deep Obsidian Onyx, Construction Amber Gold (#f59e0b / #d97706), Silver Metallic */
 :root {
   --brand-gold: #d97706;
@@ -204,6 +204,7 @@ header.app-header.scrolled {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  flex-wrap: wrap;
 }
 
 .brand-company-name {
@@ -1392,7 +1393,7 @@ table.data-table tbody tr:hover {
 }
 
 /* ==================================================== */
-/* AMITUS INFRA HOME SHOWCASE STYLES */
+/* AMITUS CONSTRUCTION HOME SHOWCASE STYLES */
 /* ==================================================== */
 .home-hero {
   position: relative;
@@ -1784,6 +1785,10 @@ table.data-table tbody tr:hover {
 }
 
 @media (max-width: 640px) {
+  .brand-company-name {
+    font-size: 0.96rem;
+    letter-spacing: 0.03em;
+  }
   .home-hero {
     padding: 1.5rem 1.15rem;
   }

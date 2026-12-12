@@ -1,5 +1,5 @@
-// Amitus Infra Service Worker - Transparent Passthrough & Offline Support
-const CACHE_NAME = 'amitus-infra-v2';
+// Amitus Construction Service Worker - Transparent Passthrough & Offline Support
+const CACHE_NAME = 'amitus-construction-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

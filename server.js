@@ -325,6 +325,9 @@ function ensureDbCollections() {
     dbCache = { settings: {}, projects: [], inventory: [], transactions: [], employees: [], salaryPayments: [] };
   }
   dbCache.settings = dbCache.settings || {};
+  if (dbCache.settings.businessName === 'Amitus Infra') {
+    dbCache.settings.businessName = 'Amitus Construction';
+  }
   dbCache.projects = dbCache.projects || [];
   dbCache.inventory = dbCache.inventory || [];
   dbCache.transactions = dbCache.transactions || [];
@@ -1011,7 +1014,7 @@ function generateDailyWhatsAppBrief(db, customDate = null, portalUrl = null) {
     return '  • ' + p.name + ' [' + p.code + ']: ' + siteEmps.length + ' Workers (₹ ' + siteDailyWage.toLocaleString('en-IN') + '/day)';
   }).join('\n');
 
-  let msg = '🏗️ *AMITUS INFRA — DAILY OPERATIONS BRIEF*\n';
+  let msg = '🏗️ *AMITUS CONSTRUCTION — DAILY OPERATIONS BRIEF*\n';
   msg += '📅 *Date:* ' + formattedDate + ' | *Update:* 9:00 PM IST\n';
   msg += '📍 *Registered Office:* Shibnagar, Agartala\n';
   msg += '------------------------------------------\n';
@@ -1063,7 +1066,7 @@ function generateDailyWhatsAppBrief(db, customDate = null, portalUrl = null) {
   const configuredOrigin = (process.env.PORTAL_ORIGIN || '').trim().replace(/\/+$/, '');
   const resolvedPortalUrl = configuredOrigin || portalUrl || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
   msg += '------------------------------------------\n';
-  msg += '_Generated automatically by Amitus Infra Site Command System_\n';
+  msg += '_Generated automatically by Amitus Construction Site Command System_\n';
   msg += `🌐 Portal: ${resolvedPortalUrl}`;
 
   const targetPhone = (db.settings && db.settings.phone ? db.settings.phone.replace(/[^0-9]/g, '') : '919863177877');
@@ -3519,7 +3522,7 @@ const server = http.createServer(async (req, res) => {
           const safeBackup = sanitizeBackupPayload(dbCache, sanitizeEmployeeForDirector);
           res.writeHead(200, {
             'Content-Type': 'application/json',
-            'Content-Disposition': `attachment; filename="amitus_infra_backup_${new Date().toISOString().split('T')[0]}.json"`,
+            'Content-Disposition': `attachment; filename="amitus_construction_backup_${new Date().toISOString().split('T')[0]}.json"`,
             ...SECURITY_HEADERS
           });
           return res.end(JSON.stringify(safeBackup, null, 2));
