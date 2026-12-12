@@ -359,14 +359,53 @@ async function runTestSuite() {
     assert(restoreDefault.statusCode === 200, 'Credentials & balanced mode restored cleanly in hashed form');
 
     // ----------------------------------------------------
-    // TEST 7: Google Sign-In Endpoint Security
+    // TEST 7: Google Sign-In Endpoint Security & Multi-Role Email Setup
     // ----------------------------------------------------
-    console.log('\n7. Testing Google Sign-In Token Requirement...');
+    console.log('\n7. Testing Google Sign-In Token Requirement & Role Email Config...');
     const rawEmailRejected = await makeRequest('POST', '/api/auth/google', { email: 'amitusinfra2014@gmail.com' });
     assert(rawEmailRejected.statusCode === 400, 'Unverified raw email Google login request rejected with 400');
 
     const fakeTokenRejected = await makeRequest('POST', '/api/auth/google', { credential: 'fake.jwt.token' });
     assert(fakeTokenRejected.statusCode === 401, 'Forged Google ID token rejected with 401');
+
+    const saveGoogleCfg = await makeRequest('POST', '/api/auth/update-credentials', {
+      currentPassword: 'amitus2001',
+      googleClientId: 'demo-client-id.apps.googleusercontent.com',
+      supervisorGoogleEmail: 'Sup.Site1@Gmail.com, munshi@gmail.com'
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(saveGoogleCfg.statusCode === 200, 'Owner configures shared Google Client ID & Supervisor Gmail list');
+
+    const pubGoogleData = await makeRequest('GET', '/api/data');
+    assert(
+      pubGoogleData.data?.settings?.auth?.googleClientId === 'demo-client-id.apps.googleusercontent.com' &&
+      pubGoogleData.data?.settings?.auth?.supervisorGoogleEmail === undefined,
+      'Public /api/data exposes shared googleClientId for login widget without leaking supervisor emails'
+    );
+
+    const dirGoogleData = await makeRequest('GET', '/api/data', null, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      dirGoogleData.data?.settings?.auth?.supervisorGoogleEmail === 'sup.site1@gmail.com, munshi@gmail.com',
+      'Owner receives normalized supervisorGoogleEmail list'
+    );
+
+    const empEmailCreate = await makeRequest('POST', '/api/employees', {
+      name: 'Google Staff Test',
+      phone: '9876540001',
+      email: 'Worker.Site@Gmail.com'
+    }, { Authorization: `Bearer ${dirToken}` });
+    assert(
+      empEmailCreate.statusCode === 201 &&
+      empEmailCreate.data?.employee?.email === 'worker.site@gmail.com',
+      'Worker record saves normalized Gmail for Staff Google Sign-In'
+    );
+    if (empEmailCreate.data?.employee?.id) {
+      await makeRequest('DELETE', `/api/employees/${empEmailCreate.data.employee.id}`, null, { Authorization: `Bearer ${dirToken}` });
+    }
+    await makeRequest('POST', '/api/auth/update-credentials', {
+      currentPassword: 'amitus2001',
+      googleClientId: '',
+      supervisorGoogleEmail: ''
+    }, { Authorization: `Bearer ${dirToken}` });
 
     // ----------------------------------------------------
     // TEST 8: Per-IP & Per-Account Brute Force Rate Limiting
@@ -790,9 +829,16 @@ async function runTestSuite() {
     // ----------------------------------------------------
     // TEST 13: Healthcheck, Automated Backups, Cloud DB Sync & Custom Domain
     // ----------------------------------------------------
-    console.log('\n13. Testing Healthcheck, Automated Backups, Cloud Sync & Domain Status...');
-    const healthRes = await makeRequest('GET', '/api/health');
-    assert(healthRes.statusCode === 200 && healthRes.data.status === 'ok' && Boolean(healthRes.data.storageMode), 'Public GET /api/health returns HTTP 200 & storageMode');
+    console.log('\n13. Testing Healthcheck, Uptime Keep-Alive, Automated Backups, Cloud Sync & Domain Status...');
+    const healthRes = await makeRequest('GET', '/api/health?deep=1');
+    assert(
+      healthRes.statusCode === 200 &&
+      healthRes.data.status === 'ok' &&
+      healthRes.data.service === 'amitus-construction' &&
+      Boolean(healthRes.data.storageMode) &&
+      healthRes.data.supabaseKeepAlive !== undefined,
+      'Public GET /api/health?deep=1 returns HTTP 200, service name, storageMode & supabaseKeepAlive status'
+    );
 
     const unauthBackups = await makeRequest('GET', '/api/backups');
     assert(unauthBackups.statusCode === 401, 'Unauthenticated GET /api/backups blocked with 401');

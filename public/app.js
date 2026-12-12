@@ -3683,6 +3683,7 @@ function renderWorkforcePayroll(container) {
                         </a>
                       ` : ''}
                     </div>
+                    ${emp.email ? `<div class="cell-sub" style="font-size:0.675rem;color:var(--primary);">📧 ${emp.email}</div>` : ''}
                   </td>
                   <td>
                     <span class="cell-bold">₹ ${totalPaidToEmp.toLocaleString('en-IN')}</span>
@@ -3892,6 +3893,7 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
   const idProofInput = document.getElementById('emp-id-proof');
   const emgContactInput = document.getElementById('emp-emergency-contact');
   const staffPinInput = document.getElementById('emp-staff-pin');
+  const emailInput = document.getElementById('emp-google-email');
   const notesInput = document.getElementById('emp-notes');
 
   if (empId) {
@@ -3913,6 +3915,7 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
       staffPinInput.value = '';
       staffPinInput.placeholder = emp.hasCustomPin ? 'Custom PIN active (leave blank to keep)' : 'Leave blank to use default Staff PIN';
     }
+    if (emailInput) emailInput.value = emp.email || '';
     if (notesInput) notesInput.value = emp.notes || '';
   } else {
     if (title) title.textContent = '👷 Add Worker / Staff Member';
@@ -3931,6 +3934,7 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
       staffPinInput.value = '';
       staffPinInput.placeholder = 'Leave blank to use default Staff PIN';
     }
+    if (emailInput) emailInput.value = '';
     if (notesInput) notesInput.value = '';
   }
 
@@ -4009,6 +4013,7 @@ async function submitEmployeeForm(e) {
   const idProof = document.getElementById('emp-id-proof')?.value.trim();
   const emergencyContact = document.getElementById('emp-emergency-contact')?.value.trim();
   const staffPin = document.getElementById('emp-staff-pin')?.value.trim();
+  const email = document.getElementById('emp-google-email')?.value.trim().toLowerCase() || '';
   const notes = document.getElementById('emp-notes')?.value.trim();
 
   if (!name) {
@@ -4019,6 +4024,7 @@ async function submitEmployeeForm(e) {
   const payload = {
     name,
     phone,
+    email,
     role,
     wageType,
     wageRate,
@@ -4083,6 +4089,7 @@ function buildShareStaffMessage(emp, proj, plainPin = '') {
     '👉 *How to Sign In:* Tap *Portal Login* → Select *🪪 Staff*',
     `📱 *Mobile / Login ID:* ${loginId}`,
     `🔐 *Attendance PIN:* ${pinLine}`,
+    emp.email ? `📧 *Or 1-Tap Google Sign-In:* ${emp.email}` : '',
     emp.phone ? `🆔 *Backup Employee ID:* ${emp.id}` : '',
     '',
     '📍 Keep GPS/Location ON when marking daily geo-attendance or uploading site progress photos.'
@@ -7781,12 +7788,13 @@ async function handleGoogleCredentialResponse(response) {
     showToast('Google Sign-In did not return a credential', 'error');
     return;
   }
+  const requestedRole = document.getElementById('login-role-hint')?.value || '';
   try {
     const res = await fetch('/api/auth/google', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ credential: response.credential })
+      body: JSON.stringify({ credential: response.credential, role: requestedRole })
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Google login failed');
@@ -7794,12 +7802,26 @@ async function handleGoogleCredentialResponse(response) {
     state.auth.isAuthenticated = true;
     state.auth.role = data.role || 'director';
     state.auth.user = data.user || 'Santanu Bhaumik (Director)';
+    state.auth.employeeId = data.employeeId || null;
     state.auth.idleTimeoutMinutes = data.idleTimeoutMinutes ?? 30;
     resetIdleLockTimer();
 
     closeModal('modal-director-login');
     updateAuthHeaderUi();
-    showToast(`Signed in with Google as ${state.auth.user}!`, 'success');
+    showToast(
+      state.auth.role === 'staff'
+        ? `Signed in with Google as ${state.auth.user} (Staff Attendance)!`
+        : state.auth.role === 'supervisor'
+          ? `Signed in with Google as Site Supervisor!`
+          : `Signed in with Google as ${state.auth.user}!`,
+      'success'
+    );
+
+    if (state.auth.role === 'staff') {
+      state.activeTab = 'daily-hazira';
+      state.pendingTargetTab = null;
+    }
+
     await loadData();
 
     if (state.pendingTargetTab) {
@@ -7903,10 +7925,13 @@ function toggleLoginPasswordVisibility() {
 function triggerGoogleSignInPrompt() {
   const clientId = state.settings?.auth?.googleClientId;
   if (!clientId) {
-    showToast('To enable Google Sign-In, log in as Director, open 🔑 Change PIN / Pass, and add your Google OAuth Client ID.', 'info');
+    showToast('To enable Google Sign-In for Owner, Supervisors & Staff, log in as Owner, open Change PIN / Pass, and save your Google OAuth Client ID.', 'info');
     return;
   }
   initGoogleSignInButton();
+  if (window.google && window.google.accounts && window.google.accounts.id) {
+    window.google.accounts.id.prompt();
+  }
 }
 
 function openChangeCredentialsModal() {
@@ -7919,6 +7944,7 @@ function openChangeCredentialsModal() {
   const pinEl = document.getElementById('cred-pin');
   const supUserEl = document.getElementById('cred-supervisor-username');
   const supPinEl = document.getElementById('cred-supervisor-pin');
+  const supGoogleEl = document.getElementById('cred-supervisor-google-email');
   const staffPinEl = document.getElementById('cred-staff-pin');
   const curPassEl = document.getElementById('cred-current-password');
   const emailEl = document.getElementById('cred-google-email');
@@ -7932,6 +7958,7 @@ function openChangeCredentialsModal() {
   if (pinEl) pinEl.value = '';
   if (supUserEl) supUserEl.value = auth.supervisorUsername || 'supervisor';
   if (supPinEl) supPinEl.value = '';
+  if (supGoogleEl) supGoogleEl.value = auth.supervisorGoogleEmail || '';
   if (staffPinEl) staffPinEl.value = '';
   if (curPassEl) curPassEl.value = '';
   if (emailEl) emailEl.value = auth.googleEmail || 'amitusinfra2014@gmail.com';
@@ -8092,6 +8119,7 @@ async function submitChangeCredentials(e) {
   const pin = document.getElementById('cred-pin')?.value.trim();
   const supervisorUsername = document.getElementById('cred-supervisor-username')?.value.trim();
   const supervisorPin = document.getElementById('cred-supervisor-pin')?.value.trim();
+  const supervisorGoogleEmail = document.getElementById('cred-supervisor-google-email')?.value.trim();
   const staffPin = document.getElementById('cred-staff-pin')?.value.trim();
   const currentPassword = document.getElementById('cred-current-password')?.value.trim();
   const ownerPasswordOnly = document.getElementById('cred-owner-password-only')?.value === 'true';
@@ -8142,6 +8170,7 @@ async function submitChangeCredentials(e) {
   const payload = {
     username,
     supervisorUsername,
+    supervisorGoogleEmail,
     currentPassword,
     ownerPasswordOnly,
     idleTimeoutMinutes,
@@ -8217,6 +8246,8 @@ function formatFileSize(bytes) {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+let cachedHealthPingResult = null;
+
 function renderSystemCloudModalBody() {
   const body = document.getElementById('system-cloud-modal-body');
   if (!body || !cachedSystemStatus) return;
@@ -8234,6 +8265,9 @@ function renderSystemCloudModalBody() {
         </button>
         <button class="btn btn-xs ${activeSystemTab === 'cloud' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('cloud')">
           ☁️ Cloud Database
+        </button>
+        <button class="btn btn-xs ${activeSystemTab === 'uptime' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('uptime')">
+          📡 Uptime Ping
         </button>
         <button class="btn btn-xs ${activeSystemTab === 'domain' ? 'btn-primary' : 'btn-outline'}" onclick="switchSystemCloudTab('domain')">
           🌐 Custom Domain &amp; HTTPS
@@ -8340,6 +8374,50 @@ function renderSystemCloudModalBody() {
             </div>
             On next deploy, the server automatically seeds &amp; syncs every change to Cloud PostgreSQL.
           </li>
+        </ol>
+      </div>
+    `;
+    return;
+  }
+
+  if (activeSystemTab === 'uptime') {
+    const baseOrigin = dom.portalOriginEnv || window.location.origin;
+    const healthUrl = `${baseOrigin.replace(/\/+$/, '')}/api/health`;
+    const ping = cachedHealthPingResult;
+    const pingBadgeColor = ping ? (ping.ok ? 'var(--success)' : 'var(--danger)') : 'var(--text-muted)';
+
+    body.innerHTML = `
+      ${tabsHtml}
+      <div class="content-card" style="padding:1rem;margin-bottom:1rem;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.65rem;">
+          <div>
+            <div style="font-size:0.72rem;color:var(--text-muted);text-transform:uppercase;font-weight:700;">Public Healthcheck &amp; Keep-Alive Endpoint</div>
+            <div style="margin-top:0.25rem;font-family:monospace;font-size:0.85rem;font-weight:700;color:var(--primary);word-break:break-all;">${healthUrl}</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);margin-top:0.25rem;">
+              Every ping verifies server status and automatically runs a lightweight Supabase DB heartbeat every 6 hours so neither Render nor Supabase Free pauses during holidays.
+            </div>
+          </div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-outline" onclick="copyHealthPingUrl('${healthUrl}')">📋 Copy URL</button>
+            <button class="btn btn-sm btn-primary" onclick="testHealthPingNow()">🧪 Ping Server &amp; DB Now</button>
+          </div>
+        </div>
+        ${ping ? `
+          <div style="margin-top:0.85rem;padding:0.65rem 0.85rem;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid ${pingBadgeColor};font-size:0.78rem;">
+            <strong style="color:${pingBadgeColor};">${ping.ok ? '✅ Live Healthcheck OK' : '❌ Healthcheck Failed'}</strong>
+            • Latency: <strong>${ping.latencyMs} ms</strong>
+            • Uptime: <strong>${ping.uptimeSeconds ?? 0}s</strong>
+            • Supabase Keep-Alive: <strong>${ping.supabaseKeepAlive?.configured ? (ping.supabaseKeepAlive.ok ? 'Active' : ('Warning: ' + (ping.supabaseKeepAlive.error || 'Offline'))) : 'Local Mode'}</strong>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="content-card" style="padding:1rem;background:var(--bg-subtle);">
+        <h4 style="margin:0 0 0.5rem 0;font-size:0.9rem;">Free 24/7 External Monitor Setup (UptimeRobot — 2 Minutes)</h4>
+        <ol style="margin:0;padding-left:1.25rem;font-size:0.79rem;line-height:1.65;color:var(--text-main);">
+          <li>Sign up free at <strong>uptimerobot.com</strong> and click <strong>+ Add New Monitor</strong>.</li>
+          <li>Choose <strong>Monitor Type: HTTP(s)</strong>, paste <code>${healthUrl}</code>, and set <strong>Monitoring Interval: 5 minutes</strong>.</li>
+          <li>Add your email for instant downtime alerts. UptimeRobot pings your portal every 5 minutes — keeping Render responsive and keeping Supabase PostgreSQL active year-round.</li>
         </ol>
       </div>
     `;
@@ -8516,5 +8594,39 @@ async function triggerCloudSyncNow() {
     await refreshSystemCloudModal();
   } catch (err) {
     showToast(err.message, 'warning');
+  }
+}
+
+function copyHealthPingUrl(healthUrl) {
+  navigator.clipboard.writeText(healthUrl).then(() => {
+    showToast('Healthcheck URL copied for UptimeRobot!', 'success');
+  }).catch(() => {
+    showToast('Could not copy automatically — please copy the URL shown above.', 'warning');
+  });
+}
+
+async function testHealthPingNow() {
+  const started = performance.now();
+  try {
+    const res = await fetch('/api/health?deep=1', { cache: 'no-store' });
+    const data = await res.json();
+    const latencyMs = Math.max(1, Math.round(performance.now() - started));
+    cachedHealthPingResult = {
+      ok: res.ok && data.status === 'ok',
+      latencyMs,
+      uptimeSeconds: data.uptimeSeconds,
+      supabaseKeepAlive: data.supabaseKeepAlive || null
+    };
+    renderSystemCloudModalBody();
+    showToast(`Healthcheck OK (${latencyMs} ms)`, 'success');
+  } catch (err) {
+    cachedHealthPingResult = {
+      ok: false,
+      latencyMs: Math.round(performance.now() - started),
+      uptimeSeconds: 0,
+      supabaseKeepAlive: { configured: false, error: err.message }
+    };
+    renderSystemCloudModalBody();
+    showToast('Healthcheck failed: ' + err.message, 'error');
   }
 }

@@ -141,6 +141,21 @@ function verifySecret(plain, stored) {
   return crypto.timingSafeEqual(a, b);
 }
 
+function parseGoogleEmailList(raw) {
+  return String(raw || '')
+    .split(/[\s,;]+/)
+    .map(e => e.trim().toLowerCase())
+    .filter(e => e && e.includes('@'));
+}
+
+function getResolvedGoogleClientId(authConfig) {
+  return String((authConfig && authConfig.googleClientId) || process.env.GOOGLE_CLIENT_ID || '').trim();
+}
+
+let lastHealthDbPingAt = 0;
+let lastHealthDbPingResult = null;
+const HEALTH_DB_PING_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
 function verifyGoogleIdToken(idToken, expectedClientId) {
   return new Promise((resolve, reject) => {
     const endpoint = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
@@ -1237,11 +1252,22 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/health' && method === 'GET') {
       const st = storage.getStatus();
+      const forceDeep = parsedUrl.query.deep === '1' || parsedUrl.query.deep === 'true';
+      if (st.supabaseConfigured && (forceDeep || (Date.now() - lastHealthDbPingAt > HEALTH_DB_PING_INTERVAL_MS))) {
+        lastHealthDbPingAt = Date.now();
+        lastHealthDbPingResult = await storage.touchCloudKeepAlive();
+      }
       return sendJson(res, 200, {
         status: 'ok',
-        service: 'amitus-infra',
+        service: 'amitus-construction',
         storageMode: st.mode,
         uptimeSeconds: Math.round(process.uptime()),
+        supabaseKeepAlive: st.supabaseConfigured ? {
+          configured: true,
+          ok: lastHealthDbPingResult ? Boolean(lastHealthDbPingResult.ok) : true,
+          lastPingAt: lastHealthDbPingAt ? new Date(lastHealthDbPingAt).toISOString() : st.lastCloudSyncAt,
+          error: lastHealthDbPingResult && lastHealthDbPingResult.error ? lastHealthDbPingResult.error : null
+        } : { configured: false },
         timestamp: new Date().toISOString()
       });
     }
@@ -1465,7 +1491,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // 0b. Google Sign-In Authentication (Verified Google Identity Token + Rate Limiting)
+      // 0b. Google Sign-In Authentication (Role-Aware for Owner, Supervisor & Staff)
       if (pathname === '/api/auth/google' && method === 'POST') {
         const clientIp = getClientIp(req);
         const rateCheck = checkRateLimit(clientIp, 'google-oauth');
@@ -1475,20 +1501,22 @@ const server = http.createServer(async (req, res) => {
 
         loadDatabase();
         const body = await parseJsonBody(req);
-        const { credential } = body;
+        const { credential, role: requestedRole } = body;
+        const reqRole = String(requestedRole || '').trim().toLowerCase();
         const authConfig = dbCache.settings.auth || {};
+        const resolvedClientId = getResolvedGoogleClientId(authConfig);
 
         if (!credential || typeof credential !== 'string') {
           recordFailedLogin(clientIp, 'google-oauth');
           return sendJson(res, 400, {
             success: false,
-            error: 'Verified Google Sign-In token is required. Configure Google OAuth Client ID in Director Settings.'
+            error: 'Verified Google Sign-In token is required. Configure Google OAuth Client ID in Owner Settings.'
           });
         }
 
         let payload;
         try {
-          payload = await verifyGoogleIdToken(credential, authConfig.googleClientId || '');
+          payload = await verifyGoogleIdToken(credential, resolvedClientId);
         } catch (err) {
           recordFailedLogin(clientIp, 'google-oauth');
           return sendJson(res, 401, {
@@ -1498,21 +1526,48 @@ const server = http.createServer(async (req, res) => {
         }
 
         const userEmail = (payload.email || '').toLowerCase().trim();
-        const allowedEmails = [
+        const ownerEmails = [
           (authConfig.googleEmail || '').toLowerCase().trim(),
           'amitusinfra2014@gmail.com',
           'anubhabbhaumik@gmail.com'
         ].filter(Boolean);
+        const supervisorEmails = parseGoogleEmailList(authConfig.supervisorGoogleEmail);
+        const matchedStaff = userEmail
+          ? (dbCache.employees || []).find(e =>
+              (!e.status || e.status === 'Active') &&
+              String(e.email || '').trim().toLowerCase() === userEmail
+            )
+          : null;
 
-        if (userEmail && allowedEmails.includes(userEmail)) {
+        const isOwnerEmail = Boolean(userEmail && ownerEmails.includes(userEmail));
+        const isSupervisorEmail = Boolean(userEmail && supervisorEmails.includes(userEmail));
+        const isStaffEmail = Boolean(matchedStaff);
+
+        let grantedRole = '';
+        if (reqRole === 'staff' && isStaffEmail) grantedRole = 'staff';
+        else if (reqRole === 'supervisor' && isSupervisorEmail) grantedRole = 'supervisor';
+        else if ((reqRole === 'director' || reqRole === 'owner') && isOwnerEmail) grantedRole = 'director';
+        else if (isOwnerEmail) grantedRole = 'director';
+        else if (isSupervisorEmail) grantedRole = 'supervisor';
+        else if (isStaffEmail) grantedRole = 'staff';
+
+        if (grantedRole) {
           resetFailedLogins(clientIp, 'google-oauth');
           const token = crypto.randomBytes(32).toString('hex');
           const nowTs = Date.now();
           const session = {
             token,
-            user: payload.name || authConfig.directorName || `Director (${userEmail})`,
+            user: grantedRole === 'staff'
+              ? matchedStaff.name
+              : (grantedRole === 'supervisor'
+                ? (payload.name || `Site Supervisor (${userEmail})`)
+                : (payload.name || authConfig.directorName || `Director (${userEmail})`)),
             email: userEmail,
-            role: 'director',
+            role: grantedRole,
+            ...(grantedRole === 'staff' ? {
+              employeeId: matchedStaff.id,
+              projectId: matchedStaff.assignedProjectId || matchedStaff.projectId || ''
+            } : {}),
             ip: clientIp,
             userAgent: String(req.headers['user-agent'] || '').slice(0, 90),
             loginTime: nowTs,
@@ -1524,17 +1579,21 @@ const server = http.createServer(async (req, res) => {
             success: true,
             token,
             user: session.user,
-            role: 'director',
+            role: grantedRole,
+            ...(grantedRole === 'staff' ? {
+              employeeId: matchedStaff.id,
+              projectId: session.projectId
+            } : {}),
             mode: authConfig.mode || 'hybrid',
             idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
-            message: 'Google Sign-In successful'
+            message: `Google Sign-In verified (${grantedRole === 'director' ? 'Owner' : (grantedRole === 'supervisor' ? 'Site Supervisor' : 'Staff')})`
           }, { 'Set-Cookie': buildSessionCookie(req, token, true) });
         }
 
         recordFailedLogin(clientIp, 'google-oauth');
         return sendJson(res, 403, {
           success: false,
-          error: `Google account (${userEmail || 'unknown'}) is not authorized for Director access.`
+          error: `Google account (${userEmail || 'unknown'}) is not authorized yet. Ask Owner to link your Gmail under Settings or Workers & Payroll.`
         });
       }
 
@@ -1708,6 +1767,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (body.googleClientId !== undefined) authCfg.googleClientId = body.googleClientId.trim();
         if (body.googleEmail && body.googleEmail.trim()) authCfg.googleEmail = body.googleEmail.trim().toLowerCase();
+        if (body.supervisorGoogleEmail !== undefined) authCfg.supervisorGoogleEmail = String(body.supervisorGoogleEmail || '').trim().toLowerCase();
         if (body.mode) authCfg.mode = body.mode;
 
         saveDatabase();
@@ -1737,7 +1797,7 @@ const server = http.createServer(async (req, res) => {
             mode: authConfig.mode || 'hybrid',
             ownerPasswordOnly: Boolean(authConfig.ownerPasswordOnly),
             idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
-            googleClientId: authConfig.googleClientId || ''
+            googleClientId: getResolvedGoogleClientId(authConfig)
           };
 
           const publicFlats = (dbCache.flats || []).map(f => ({
@@ -1778,8 +1838,11 @@ const server = http.createServer(async (req, res) => {
           ownerPasswordOnly: Boolean(authConfig.ownerPasswordOnly),
           idleTimeoutMinutes: authConfig.idleTimeoutMinutes ?? 30,
           username: authConfig.username || 'amitus',
-          ...(session.role === 'director' ? { supervisorUsername: authConfig.supervisorUsername || 'supervisor' } : {}),
-          googleClientId: authConfig.googleClientId || '',
+          ...(session.role === 'director' ? {
+            supervisorUsername: authConfig.supervisorUsername || 'supervisor',
+            supervisorGoogleEmail: authConfig.supervisorGoogleEmail || ''
+          } : {}),
+          googleClientId: getResolvedGoogleClientId(authConfig),
           googleEmail: authConfig.googleEmail || 'amitusinfra2014@gmail.com'
         };
 
@@ -1847,7 +1910,11 @@ const server = http.createServer(async (req, res) => {
             address: dbCache.settings.address,
             logoUrl: dbCache.settings.logoUrl,
             founderName: dbCache.settings.founderName,
-            auth: { enabled: true, mode: authConfig.mode || 'hybrid' }
+            auth: {
+              enabled: true,
+              mode: authConfig.mode || 'hybrid',
+              googleClientId: getResolvedGoogleClientId(authConfig)
+            }
           };
           return sendJson(res, 200, {
             success: true,
@@ -2103,6 +2170,7 @@ const server = http.createServer(async (req, res) => {
             id: 'emp_' + crypto.randomUUID().slice(0, 8),
             name: body.name.trim(),
             phone: body.phone ? body.phone.trim() : '',
+            email: body.email ? String(body.email).trim().toLowerCase() : '',
             role: body.role || 'General Laborer',
             wageType: body.wageType || 'Daily Wage',
             wageRate: Number(body.wageRate) || 650,
@@ -2143,6 +2211,9 @@ const server = http.createServer(async (req, res) => {
             ...restBody,
             id: empId
           };
+          if (restBody.email !== undefined) {
+            nextEmp.email = String(restBody.email || '').trim().toLowerCase();
+          }
           if (clearStaffPin) {
             delete nextEmp.staffPin;
           } else if (rawStaffPin && String(rawStaffPin).trim()) {
@@ -3679,6 +3750,31 @@ async function startServer() {
     if (cloudResult.sessions) {
       hydrateSessionsFromObj(cloudResult.sessions);
     }
+
+    // Periodic 6-hour lightweight Supabase heartbeat so free-tier DB never pauses during idle periods
+    lastHealthDbPingAt = Date.now();
+    lastHealthDbPingResult = { ok: true, pingedAt: new Date(lastHealthDbPingAt).toISOString() };
+    const dbKeepAliveTimer = setInterval(async () => {
+      try {
+        lastHealthDbPingAt = Date.now();
+        lastHealthDbPingResult = await storage.touchCloudKeepAlive();
+      } catch (_) {}
+    }, HEALTH_DB_PING_INTERVAL_MS);
+    if (typeof dbKeepAliveTimer.unref === 'function') dbKeepAliveTimer.unref();
+  }
+
+  // Optional external self-ping loop (set ENABLE_SELF_PING=true with PORTAL_ORIGIN / RENDER_EXTERNAL_URL)
+  const selfPingTarget = (process.env.PORTAL_ORIGIN || process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  if (process.env.ENABLE_SELF_PING === 'true' && selfPingTarget) {
+    const selfPingTimer = setInterval(() => {
+      try {
+        const client = selfPingTarget.startsWith('http://') ? http : https;
+        const reqPing = client.get(`${selfPingTarget}/api/health`, (r) => { r.resume(); });
+        reqPing.on('error', () => {});
+        reqPing.setTimeout(8000, () => reqPing.destroy());
+      } catch (_) {}
+    }, 10 * 60 * 1000);
+    if (typeof selfPingTimer.unref === 'function') selfPingTimer.unref();
   }
 
   server.listen(PORT, () => {
