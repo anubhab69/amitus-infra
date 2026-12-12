@@ -1250,12 +1250,16 @@ const server = http.createServer(async (req, res) => {
       return res.end();
     }
 
-    if (pathname === '/api/health' && method === 'GET') {
+    if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
       const st = storage.getStatus();
       const forceDeep = parsedUrl.query.deep === '1' || parsedUrl.query.deep === 'true';
       if (st.supabaseConfigured && (forceDeep || (Date.now() - lastHealthDbPingAt > HEALTH_DB_PING_INTERVAL_MS))) {
         lastHealthDbPingAt = Date.now();
         lastHealthDbPingResult = await storage.touchCloudKeepAlive();
+      }
+      if (method === 'HEAD') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS });
+        return res.end();
       }
       return sendJson(res, 200, {
         status: 'ok',

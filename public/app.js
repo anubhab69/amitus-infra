@@ -283,6 +283,9 @@ async function loadData() {
     state.cashFlowData = null;
 
     updateAuthHeaderUi();
+    if (document.getElementById('modal-director-login')?.classList.contains('active') && typeof initGoogleSignInButton === 'function') {
+      initGoogleSignInButton();
+    }
     updateHeaderSelectors();
     updatePayrollEmployeeDropdown();
     renderActiveTab();

@@ -840,6 +840,9 @@ async function runTestSuite() {
       'Public GET /api/health?deep=1 returns HTTP 200, service name, storageMode & supabaseKeepAlive status'
     );
 
+    const healthHeadRes = await makeRequest('HEAD', '/api/health');
+    assert(healthHeadRes.statusCode === 200, 'Public HEAD /api/health returns HTTP 200 OK for UptimeRobot Free monitors');
+
     const unauthBackups = await makeRequest('GET', '/api/backups');
     assert(unauthBackups.statusCode === 401, 'Unauthenticated GET /api/backups blocked with 401');
 
