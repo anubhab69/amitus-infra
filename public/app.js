@@ -1545,6 +1545,9 @@ function renderSiteDetail(container) {
                         <button class="btn btn-xs btn-primary" onclick="openSalaryModal('${emp.id}', '${project.id}')" title="Pay Salary / Wage">
                           💰 Pay
                         </button>
+                        <button class="btn btn-xs btn-outline" onclick="openShareStaffCredentials('${emp.id}')" title="Share Staff Login via WhatsApp / Copy">
+                          🔑
+                        </button>
                         <button class="btn btn-xs" onclick="openAddEmployeeModal('${emp.id}')" title="Edit Worker">
                           ✏️
                         </button>
@@ -3699,6 +3702,9 @@ function renderWorkforcePayroll(container) {
                       <button class="btn btn-xs btn-primary" onclick="openSalaryModal('${emp.id}', '${emp.assignedProjectId}')" title="Disburse Salary / Daily Wage / Advance">
                         💰 Pay
                       </button>
+                      <button class="btn btn-xs btn-outline" onclick="openShareStaffCredentials('${emp.id}')" title="Share Staff Login via WhatsApp / Copy">
+                        🔑
+                      </button>
                       <button class="btn btn-xs" onclick="openAddEmployeeModal('${emp.id}')" title="Edit Worker">
                         ✏️
                       </button>
@@ -3928,8 +3934,52 @@ function openAddEmployeeModal(empId = null, defaultProjectId = null) {
     if (notesInput) notesInput.value = '';
   }
 
+  if (staffPinInput) {
+    staffPinInput.type = 'password';
+  }
+  const staffPinToggle = document.getElementById('emp-staff-pin-toggle');
+  if (staffPinToggle) staffPinToggle.textContent = '👁️';
+
   updateWageRatePlaceholder();
   openModal('modal-add-employee');
+}
+
+function toggleEmpPinVisibility() {
+  const input = document.getElementById('emp-staff-pin');
+  const btn = document.getElementById('emp-staff-pin-toggle');
+  if (!input) return;
+  const reveal = input.type === 'password';
+  input.type = reveal ? 'text' : 'password';
+  if (btn) btn.textContent = reveal ? '🙈' : '👁️';
+}
+
+function generateStrongStaffPin() {
+  const isWeak = (s) => /^(.)\1+$/.test(s) || '0123456789'.includes(s) || '9876543210'.includes(s);
+  let pin = '';
+  for (let i = 0; i < 40; i++) {
+    let rand = 0;
+    if (window.crypto && window.crypto.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      rand = 100000 + (arr[0] % 900000);
+    } else {
+      rand = Math.floor(100000 + Math.random() * 900000);
+    }
+    const candidate = String(rand);
+    if (!isWeak(candidate)) {
+      pin = candidate;
+      break;
+    }
+  }
+  if (!pin) pin = '482917';
+  const input = document.getElementById('emp-staff-pin');
+  const btn = document.getElementById('emp-staff-pin-toggle');
+  if (input) {
+    input.value = pin;
+    input.type = 'text';
+  }
+  if (btn) btn.textContent = '🙈';
+  showToast(`Generated 6-digit PIN: ${pin}`, 'info');
 }
 
 function updateWageRatePlaceholder() {
@@ -3981,6 +4031,8 @@ async function submitEmployeeForm(e) {
   };
   if (staffPin) payload.staffPin = staffPin;
 
+  const isNewWorker = !id;
+
   try {
     const url = id ? `/api/employees/${id}` : '/api/employees';
     const method = id ? 'PUT' : 'POST';
@@ -3994,6 +4046,10 @@ async function submitEmployeeForm(e) {
       showToast(id ? 'Worker updated successfully!' : 'Worker registered successfully!', 'success');
       closeModal('modal-add-employee');
       await loadData();
+      const savedEmp = result.employee || state.employees.find(emp => emp.id === id);
+      if ((isNewWorker || staffPin) && savedEmp?.id) {
+        openShareStaffCredentials(savedEmp.id, staffPin || '', savedEmp);
+      }
     } else {
       showToast(result.error || 'Failed to save worker', 'error');
     }
@@ -4001,6 +4057,137 @@ async function submitEmployeeForm(e) {
     console.error('Error saving worker:', err);
     showToast('Network error saving worker', 'error');
   }
+}
+
+function buildShareStaffMessage(emp, proj, plainPin = '') {
+  const origin = (window.location && window.location.origin && !window.location.origin.startsWith('file'))
+    ? window.location.origin
+    : 'https://amitus-infra.onrender.com';
+  const loginId = (emp.phone || '').trim() || emp.id;
+  const siteLabel = proj ? `${proj.name}${proj.location ? ` (${proj.location})` : ''}` : 'Assigned Construction Site';
+
+  let pinLine = '';
+  if (plainPin) {
+    pinLine = `${plainPin}`;
+  } else if (emp.hasCustomPin) {
+    pinLine = '[Your Personal Attendance PIN — click Set/Reset Personal PIN above if forgotten]';
+  } else {
+    pinLine = '[Use Default Staff Attendance PIN from Owner/Supervisor]';
+  }
+
+  return [
+    '🪪 *AMITUS INFRA — STAFF PORTAL LOGIN*',
+    `Hello *${emp.name}*, your staff attendance account is active for *${siteLabel}*.`,
+    '',
+    `🌐 *Portal Link:* ${origin}`,
+    '👉 *How to Sign In:* Tap *Portal Login* → Select *🪪 Staff*',
+    `📱 *Mobile / Login ID:* ${loginId}`,
+    `🔐 *Attendance PIN:* ${pinLine}`,
+    emp.phone ? `🆔 *Backup Employee ID:* ${emp.id}` : '',
+    '',
+    '📍 Keep GPS/Location ON when marking daily geo-attendance or uploading site progress photos.'
+  ].filter(Boolean).join('\n');
+}
+
+function openShareStaffCredentials(empId, plainPin = '', fallbackEmp = null) {
+  const emp = state.employees.find(e => e.id === empId) || fallbackEmp;
+  if (!emp) {
+    showToast('Worker record not found', 'error');
+    return;
+  }
+  const proj = state.projects.find(p => p.id === (emp.assignedProjectId || emp.projectId));
+  const esc = (s) => String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+  const idInput = document.getElementById('share-staff-emp-id');
+  const summaryEl = document.getElementById('share-staff-summary-card');
+  const phoneEl = document.getElementById('share-staff-phone');
+  const msgEl = document.getElementById('share-staff-message');
+
+  if (idInput) idInput.value = emp.id;
+  if (phoneEl) phoneEl.value = emp.phone || '';
+  if (msgEl) msgEl.value = buildShareStaffMessage(emp, proj, plainPin);
+
+  if (summaryEl) {
+    const statusBadge = emp.status === 'Active'
+      ? '<span class="badge badge-success">Active</span>'
+      : `<span class="badge badge-warning">${esc(emp.status || 'Inactive')}</span>`;
+    const pinBadge = plainPin
+      ? `<span class="badge badge-success">New PIN Ready: ${esc(plainPin)}</span>`
+      : (emp.hasCustomPin
+        ? '<span class="badge badge-info">Personal PIN Active</span>'
+        : '<span class="badge badge-neutral">Using Default Staff PIN</span>');
+
+    summaryEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;flex-wrap:wrap;">
+        <div>
+          <div style="font-weight:800;font-size:0.95rem;color:var(--text-main);">${esc(emp.name)}</div>
+          <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">
+            ${esc(emp.role || 'Staff')} • ${esc(proj ? proj.name : 'Unassigned Site')} • ID: <code>${esc(emp.id)}</code>
+          </div>
+        </div>
+        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+          ${statusBadge}
+          ${pinBadge}
+        </div>
+      </div>
+      ${emp.status && emp.status !== 'Active' ? `
+        <div style="margin-top:0.5rem;font-size:0.73rem;color:var(--warning);font-weight:700;">
+          ⚠️ This worker's status is "${esc(emp.status)}". Set status to "Active" before they try to log in.
+        </div>
+      ` : ''}
+    `;
+  }
+
+  openModal('modal-share-staff-credentials');
+}
+
+function editPinFromShareModal() {
+  const empId = document.getElementById('share-staff-emp-id')?.value;
+  closeModal('modal-share-staff-credentials');
+  if (empId) {
+    openAddEmployeeModal(empId);
+    setTimeout(() => {
+      const pinEl = document.getElementById('emp-staff-pin');
+      if (pinEl) pinEl.focus();
+    }, 120);
+  }
+}
+
+function copyShareStaffMessage() {
+  const msgEl = document.getElementById('share-staff-message');
+  const text = msgEl ? msgEl.value.trim() : '';
+  if (!text) {
+    showToast('Login message preview is empty', 'error');
+    return;
+  }
+  navigator.clipboard.writeText(text).then(() => {
+    showToast('Staff login details copied to clipboard!', 'success');
+  }).catch(() => {
+    showToast('Could not copy automatically — please select and copy the text box.', 'warning');
+  });
+}
+
+function sendShareStaffWhatsApp() {
+  const msgEl = document.getElementById('share-staff-message');
+  const phoneEl = document.getElementById('share-staff-phone');
+  const text = msgEl ? msgEl.value.trim() : '';
+  if (!text) {
+    showToast('Login message preview is empty', 'error');
+    return;
+  }
+  let cleanPhone = String(phoneEl ? phoneEl.value : '').replace(/[^0-9]/g, '');
+  if (cleanPhone.length === 10) cleanPhone = '91' + cleanPhone;
+  else if (cleanPhone.startsWith('0')) cleanPhone = '91' + cleanPhone.replace(/^0+/, '');
+
+  const waUrl = cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  window.open(waUrl, '_blank');
+  showToast('Opening WhatsApp with staff login credentials...', 'success');
 }
 
 async function deleteEmployee(empId) {

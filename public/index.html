@@ -763,8 +763,18 @@
               <input type="text" id="emp-emergency-contact" class="form-control" placeholder="e.g. Brother (+91 98765 11223)">
             </div>
             <div class="form-group">
-              <label class="form-label">Personal Attendance PIN (Optional, Min 6 digits)</label>
-              <input type="password" id="emp-staff-pin" class="form-control" minlength="6" placeholder="Leave blank for default PIN (min 6 non-sequential digits)">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.25rem;flex-wrap:wrap;">
+                <label class="form-label" style="margin-bottom:0;">Personal Attendance PIN (Optional, Min 6 digits)</label>
+                <button type="button" class="btn btn-xs btn-outline" onclick="generateStrongStaffPin()" title="Generate a strong 6-digit PIN" style="padding:0.15rem 0.45rem;font-size:0.68rem;">
+                  🎲 Generate
+                </button>
+              </div>
+              <div style="display:flex;gap:0.35rem;align-items:center;">
+                <input type="password" id="emp-staff-pin" class="form-control" minlength="6" placeholder="Leave blank for default PIN (min 6 non-sequential digits)" style="flex:1;">
+                <button type="button" class="btn btn-xs btn-outline" id="emp-staff-pin-toggle" onclick="toggleEmpPinVisibility()" title="Show / Hide PIN" style="padding:0.42rem 0.55rem;">
+                  👁️
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1769,6 +1779,50 @@
           <button type="submit" class="btn btn-primary btn-sm">💾 Update All Credentials &amp; PINs</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================================================== -->
+  <!-- MODAL: Share Staff Portal Login Credentials -->
+  <!-- ==================================================== -->
+  <div class="modal-overlay" id="modal-share-staff-credentials">
+    <div class="modal-container" style="max-width:560px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>📲 Share Staff Portal Login Credentials</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeModal('modal-share-staff-credentials')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="share-staff-emp-id" value="">
+
+        <div id="share-staff-summary-card" style="background:var(--bg-subtle);border:1px solid var(--border);border-radius:var(--radius-sm);padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
+          <!-- Populated dynamically via JS -->
+        </div>
+
+        <div class="form-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.25rem;flex-wrap:wrap;">
+            <label class="form-label" style="margin-bottom:0;">Staff WhatsApp / Mobile Number</label>
+            <button type="button" class="btn btn-xs btn-outline" onclick="editPinFromShareModal()" title="Set or reset this worker's Personal Attendance PIN">
+              ✏️ Set / Reset Personal PIN
+            </button>
+          </div>
+          <input type="tel" id="share-staff-phone" class="form-control" placeholder="e.g. 9876543210 (leave blank to pick contact in WhatsApp)">
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Login Message Preview (Editable Before Sending)</label>
+          <textarea id="share-staff-message" class="form-control" rows="8" style="font-family:monospace;font-size:0.78rem;line-height:1.45;"></textarea>
+          <div style="font-size:0.71rem;color:var(--text-muted);margin-top:0.35rem;">
+            🔒 PINs saved earlier are encrypted in the database and never shown again. Use <strong>Set / Reset Personal PIN</strong> anytime to assign &amp; send a new PIN.
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="flex-wrap:wrap;gap:0.45rem;">
+        <button type="button" class="btn btn-sm" onclick="closeModal('modal-share-staff-credentials')">Done</button>
+        <button type="button" class="btn btn-sm btn-outline" onclick="copyShareStaffMessage()">📋 Copy Login Details</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="sendShareStaffWhatsApp()">📲 Send via WhatsApp ↗</button>
+      </div>
     </div>
   </div>
 
